@@ -30,6 +30,17 @@ namespace Optimizer
         public string Notice = "";
         public bool Admin;
         public int ThermalLimit;
+        // per-app profiles
+        public string ActiveProfileApp = "";
+        public string ActiveProfilePreset = "";
+        // crash guard
+        public bool CrashGuardEnabled;
+        public bool CrashGuardActive;
+        public int CrashScore;
+        public string CrashReasons = "";
+        public int CrashIncidentCount;
+        public string CrashLastReportPdf = "";
+        public DateTime CrashSince = DateTime.MinValue;
     }
 
     /// <summary>
@@ -81,11 +92,40 @@ namespace Optimizer
         bool triedDuplicateUltimate;
         int selfPid;
 
+        // per-app profiles
+        readonly List<AppProfile> profiles;
+        Func<string, Preset> presetResolver;
+        string activeProfileApp = "";
+        string activeProfilePreset = "";
+        string activeProfileKey = "";
+        bool hasBase;
+        bool baseThermalGuard, baseGameTweaks, baseBoostForeground;
+        string baseMode = "safe";
+        int baseThermalLimit = 88;
+
+        // crash guard
+        bool guardActive;
+        DateTime guardSince = DateTime.MinValue;
+        Dictionary<int, uint> guardLowered;
+        string guardCapScheme = "";
+        int guardCapOrigAc = -1;
+        int guardCapOrigDc = -1;
+        CrashIncident activeIncident;
+        int incidentSerial;
+        string incidentPdf = "";
+        readonly List<CrashGuardSample> history = new List<CrashGuardSample>();
+        readonly CrashDetector detector = new CrashDetector();
+        CrashGuardSample latestSample;
+        bool latestEvaluated;
+        int crashScore;
+        string crashReasons = "";
+
         public BoostEngine(Settings settings)
         {
             s = settings;
             selfPid = Process.GetCurrentProcess().Id;
             admin = Telemetry.IsAdmin();
+            profiles = AppProfileStore.Load();
         }
 
         public Settings Settings { get { return s; } }
@@ -115,6 +155,15 @@ namespace Optimizer
                 st.Notice = notice;
                 st.Admin = admin;
                 st.ThermalLimit = s.ThermalLimit;
+                st.ActiveProfileApp = activeProfileApp;
+                st.ActiveProfilePreset = activeProfilePreset;
+                st.CrashGuardEnabled = s.CrashGuard;
+                st.CrashGuardActive = guardActive;
+                st.CrashScore = crashScore;
+                st.CrashReasons = crashReasons;
+                st.CrashIncidentCount = incidentSerial;
+                st.CrashLastReportPdf = incidentPdf;
+                st.CrashSince = guardSince;
                 return st;
             }
         }
@@ -127,6 +176,17 @@ namespace Optimizer
             Diag.Log("engine.RecoverFromPreviousRun");
             lock (gate)
             {
+                // the app died while the crash guard had capped the CPU: lift the cap
+                if (s.CrashCapScheme != "")
+                {
+                    RunPowercfg("/setacvalueindex " + s.CrashCapScheme + " SUB_PROCESSOR PROCTHROTTLEMAX " + s.CrashCapOrigAc.ToString(CultureInfo.InvariantCulture));
+                    RunPowercfg("/setdcvalueindex " + s.CrashCapScheme + " SUB_PROCESSOR PROCTHROTTLEMAX " + s.CrashCapOrigDc.ToString(CultureInfo.InvariantCulture));
+                    if (SameGuid(GetActiveScheme(), s.CrashCapScheme)) RunPowercfg("/setactive " + s.CrashCapScheme);
+                    s.CrashCapScheme = "";
+                    s.CrashCapOrigAc = -1;
+                    s.CrashCapOrigDc = -1;
+                    s.Save();
+                }
                 if (s.ThrottledScheme != "")
                 {
                     ReleaseThrottle();
@@ -153,20 +213,33 @@ namespace Optimizer
                     if (!s.SnapshotValid) SnapshotOriginals();
                     s.Enabled = true;
                     notice = "";
+                    if (guardActive)
+                    {
+                        // the crash guard keeps the PC capped until it calms down
+                        notice = "Crash guard is active \u2014 boosting resumes when the system calms down";
+                        s.Save();
+                        NoteManualChange(NB_ALL);
+                        return;
+                    }
+                    ClearProfileStateLocked();
                     ApplyProfile();
                 }
                 else
                 {
                     s.Enabled = false;
+                    if (guardActive) ReleaseCrashGuardLocked("boosting paused by the user", false);
+                    ClearProfileStateLocked();
                     StopForegroundBoost();
                     ReleaseTimer();
                     thermalHot = false;
                     highLoadTicks = 0;
                     ReleaseThrottle();
                     if (s.SnapshotValid) RestorePlanAndRegs();
+                    notice = "";
                     lastApplied = DateTime.Now;
                     s.Save();
                 }
+                NoteManualChange(NB_ALL);
             }
         }
 
@@ -178,8 +251,9 @@ namespace Optimizer
                 string m = mode == "turbo" ? "turbo" : "safe";
                 if (s.Mode == m) return;
                 s.Mode = m;
-                if (s.Enabled) ApplyProfile();
+                if (s.Enabled && !guardActive) ApplyProfile();
                 else s.Save();
+                NoteManualChange(NB_MODE);
             }
         }
 
@@ -194,10 +268,11 @@ namespace Optimizer
                     thermalHot = false;
                     highLoadTicks = 0;
                     tempNote = "";
-                    if (thermalThrottled || s.ThrottledScheme != "") ReleaseThrottle();
+                    if (!guardActive && (thermalThrottled || s.ThrottledScheme != "")) ReleaseThrottle();
                 }
                 lastApplied = DateTime.Now;
                 s.Save();
+                NoteManualChange(NB_GUARD);
             }
         }
 
@@ -207,7 +282,7 @@ namespace Optimizer
             lock (gate)
             {
                 s.GameTweaks = on;
-                if (s.Enabled)
+                if (s.Enabled && !guardActive)
                 {
                     if (on)
                     {
@@ -223,6 +298,7 @@ namespace Optimizer
                 }
                 lastApplied = DateTime.Now;
                 s.Save();
+                NoteManualChange(NB_GAME);
             }
         }
 
@@ -234,6 +310,7 @@ namespace Optimizer
                 s.BoostForeground = on;
                 if (!on) StopForegroundBoost();
                 s.Save();
+                NoteManualChange(NB_FG);
             }
         }
 
@@ -246,34 +323,208 @@ namespace Optimizer
                 if (p == null) return;
                 if (!s.SnapshotValid) SnapshotOriginals();
 
-                s.Mode = p.Mode == "turbo" ? "turbo" : "safe";
-                s.ThermalGuard = p.ThermalGuard;
-                s.ThermalLimit = PresetStore.ClampLimit(p.ThermalLimit);
-                s.GameTweaks = p.GameTweaks;
-                s.BoostForeground = p.BoostForeground;
-                s.Enabled = true;
-
-                if (!s.ThermalGuard)
-                {
-                    thermalHot = false;
-                    highLoadTicks = 0;
-                    tempNote = "";
-                    if (thermalThrottled || s.ThrottledScheme != "") ReleaseThrottle();
-                }
-                if (!s.BoostForeground) StopForegroundBoost();
-
-                // the new limit may already be satisfied or exceeded by the current reading
-                if (thermalHot && !double.IsNaN(tempC) && tempC < s.ThermalLimit) thermalHot = false;
-
-                ApplyProfile();
-
-                // ApplyProfile re-engages an active throttle; otherwise make sure none lingers
-                if (!thermalHot && (thermalThrottled || s.ThrottledScheme != "")) ReleaseThrottle();
-
-                notice = "Preset applied \u00B7 " + p.Name;
-                lastApplied = DateTime.Now;
-                s.Save();
+                ApplyPresetSettingsLocked(p);
+                notice = guardActive ? "Crash guard is active \u2014 the preset is kept for when the system calms down"
+                                     : "Preset applied \u00B7 " + p.Name;
+                // a clicked preset is a manual choice: a profile restores to it on switch-away
+                NoteManualChange(NB_ALL);
             }
+        }
+
+        /// <summary>Copies the preset's options into the settings and re-applies them (caller holds the lock).</summary>
+        void ApplyPresetSettingsLocked(Preset p)
+        {
+            s.Mode = p.Mode == "turbo" ? "turbo" : "safe";
+            s.ThermalGuard = p.ThermalGuard;
+            s.ThermalLimit = PresetStore.ClampLimit(p.ThermalLimit);
+            s.GameTweaks = p.GameTweaks;
+            s.BoostForeground = p.BoostForeground;
+            s.Enabled = true;
+
+            if (guardActive)
+            {
+                // the crash guard stays in charge until the system calms down
+                s.Save();
+                return;
+            }
+
+            if (!s.ThermalGuard)
+            {
+                thermalHot = false;
+                highLoadTicks = 0;
+                tempNote = "";
+                if (thermalThrottled || s.ThrottledScheme != "") ReleaseThrottle();
+            }
+            if (!s.BoostForeground) StopForegroundBoost();
+
+            // the new limit may already be satisfied or exceeded by the current reading
+            if (thermalHot && !double.IsNaN(tempC) && tempC < s.ThermalLimit) thermalHot = false;
+
+            ApplyProfile();
+
+            // ApplyProfile re-engages an active throttle; otherwise make sure none lingers
+            if (!thermalHot && (thermalThrottled || s.ThrottledScheme != "")) ReleaseThrottle();
+
+            lastApplied = DateTime.Now;
+            s.Save();
+        }
+
+        // ------------------------------------------------------------------ per-app profiles
+
+        /// <summary>Lets the UI resolve a preset name against built-ins and the user's custom presets.</summary>
+        public void SetPresetResolver(Func<string, Preset> resolver)
+        {
+            lock (gate)
+            {
+                presetResolver = resolver;
+            }
+        }
+
+        public List<AppProfile> GetProfiles()
+        {
+            lock (gate)
+            {
+                List<AppProfile> copy = new List<AppProfile>();
+                for (int i = 0; i < profiles.Count; i++) copy.Add(new AppProfile(profiles[i].Process, profiles[i].Preset));
+                return copy;
+            }
+        }
+
+        /// <summary>Replaces the profile list and saves profiles.ini. Returns false when the file could not be written.</summary>
+        public bool SetProfiles(List<AppProfile> list)
+        {
+            lock (gate)
+            {
+                profiles.Clear();
+                if (list != null)
+                {
+                    for (int i = 0; i < list.Count && profiles.Count < AppProfileStore.MaxProfiles; i++)
+                    {
+                        if (list[i] == null) continue;
+                        string proc = AppProfileStore.CleanProcess(list[i].Process);
+                        string preset = PresetStore.CleanName(list[i].Preset);
+                        if (proc.Length == 0 || preset.Length == 0) continue;
+                        bool dup = false;
+                        for (int k = 0; k < profiles.Count; k++)
+                            if (AppProfileStore.SameProcess(profiles[k].Process, proc)) { dup = true; break; }
+                        if (!dup) profiles.Add(new AppProfile(proc, preset));
+                    }
+                }
+                bool ok = AppProfileStore.Save(profiles);
+                // a changed rule for the app in the foreground is picked up on the next tick
+                if (activeProfileApp.Length > 0)
+                {
+                    bool still = false;
+                    for (int i = 0; i < profiles.Count; i++)
+                        if (AppProfileStore.SameProcess(profiles[i].Process, activeProfileApp)) { still = true; break; }
+                    if (!still)
+                    {
+                        // rule removed while its app is in front: fall back to the base options now
+                        if (RestoreBaseIfProfileLocked() && s.Enabled && !guardActive)
+                        {
+                            ApplyProfile();
+                            notice = "Profile off \u00B7 back to " + (s.Mode == "turbo" ? "Turbo" : "Safe") + " boost";
+                        }
+                    }
+                }
+                return ok;
+            }
+        }
+
+        /// <summary>Saves the current options as the base that is restored when a profile ends (caller holds the lock).</summary>
+        void CaptureBaseLocked()
+        {
+            baseMode = s.Mode;
+            baseThermalLimit = s.ThermalLimit;
+            baseThermalGuard = s.ThermalGuard;
+            baseGameTweaks = s.GameTweaks;
+            baseBoostForeground = s.BoostForeground;
+            hasBase = true;
+        }
+
+        /// <summary>Restores the base options saved before a profile took over (caller holds the lock).</summary>
+        bool RestoreBaseIfProfileLocked()
+        {
+            bool had = hasBase;
+            ClearProfileStateLocked();
+            if (!had) return false;
+            s.Mode = baseMode == "turbo" ? "turbo" : "safe";
+            s.ThermalLimit = PresetStore.ClampLimit(baseThermalLimit);
+            s.ThermalGuard = baseThermalGuard;
+            s.GameTweaks = baseGameTweaks;
+            s.BoostForeground = baseBoostForeground;
+            return true;
+        }
+
+        void ClearProfileStateLocked()
+        {
+            hasBase = false;
+            activeProfileApp = "";
+            activeProfilePreset = "";
+            activeProfileKey = "";
+        }
+
+        // what a manual change touches, so an active profile only adopts that choice into its base
+        const int NB_MODE = 1, NB_GUARD = 2, NB_LIMIT = 4, NB_GAME = 8, NB_FG = 16, NB_ALL = 31;
+
+        /// <summary>Called by every manual option change: an active profile keeps the new choice as its base.</summary>
+        void NoteManualChange(int what)
+        {
+            if (!hasBase) return;
+            if ((what & NB_MODE) != 0) baseMode = s.Mode == "turbo" ? "turbo" : "safe";
+            if ((what & NB_LIMIT) != 0) baseThermalLimit = PresetStore.ClampLimit(s.ThermalLimit);
+            if ((what & NB_GUARD) != 0) baseThermalGuard = s.ThermalGuard;
+            if ((what & NB_GAME) != 0) baseGameTweaks = s.GameTweaks;
+            if ((what & NB_FG) != 0) baseBoostForeground = s.BoostForeground;
+        }
+
+        /// <summary>
+        /// Picks the profile rule for the foreground app and applies it; when the foreground app has no rule
+        /// (or leaves), the options saved before the profile took over are restored. Caller holds the lock.
+        /// </summary>
+        void UpdateProfileForForegroundLocked(Telemetry.ForegroundInfo fg)
+        {
+            string matchApp = "";
+            Preset matchPreset = null;
+            if (s.Enabled && !guardActive && fg != null && fg.Pid != 0 && fg.Pid != selfPid && presetResolver != null)
+            {
+                for (int i = 0; i < profiles.Count; i++)
+                {
+                    if (!AppProfileStore.SameProcess(profiles[i].Process, fg.Name)) continue;
+                    Preset p = presetResolver(profiles[i].Preset);
+                    if (p == null) continue; // preset was deleted: rule is dormant until it exists again
+                    matchApp = AppProfileStore.CleanProcess(fg.Name);
+                    matchPreset = p;
+                    break;
+                }
+            }
+
+            if (matchApp.Length == 0)
+            {
+                // no rule for what is in front: go back to the options from before the profile
+                if (hasBase && s.Enabled && !guardActive)
+                {
+                    RestoreBaseIfProfileLocked();
+                    ApplyProfile();
+                    notice = "Profile off \u00B7 back to " + (s.Mode == "turbo" ? "Turbo" : "Safe") + " boost";
+                }
+                else if (activeProfileApp.Length > 0 && !s.Enabled)
+                {
+                    // boosting was paused elsewhere: nothing left to restore
+                    ClearProfileStateLocked();
+                }
+                return;
+            }
+
+            string key = matchPreset.Name + "|" + matchPreset.Key;
+            if (matchApp == activeProfileApp && key == activeProfileKey) return; // already applied
+
+            if (!hasBase) CaptureBaseLocked();
+            activeProfileApp = matchApp;
+            activeProfilePreset = matchPreset.Name;
+            activeProfileKey = key;
+            ApplyPresetSettingsLocked(matchPreset);
+            notice = "Profile \u00B7 " + matchPreset.Name + " for " + AppProfileStore.Display(matchApp);
         }
 
         /// <summary>Shows a short status line in the hero card without touching any setting.</summary>
@@ -292,6 +543,8 @@ namespace Optimizer
             lock (gate)
             {
                 s.Enabled = false;
+                if (guardActive) ReleaseCrashGuardLocked("defaults restored", false);
+                ClearProfileStateLocked();
                 StopForegroundBoost();
                 ReleaseTimer();
                 thermalHot = false;
@@ -323,6 +576,8 @@ namespace Optimizer
             Diag.Log("engine.ShutdownRestore");
             lock (gate)
             {
+                if (guardActive) ReleaseCrashGuardLocked("Optimizer is exiting", false);
+                ClearProfileStateLocked();
                 StopForegroundBoost();
                 ReleaseTimer();
                 ReleaseThrottle();
@@ -449,21 +704,32 @@ namespace Optimizer
         string ResolveTurboPlan()
         {
             List<string> list = ListSchemes();
-            if (!ContainsGuid(list, GUID_ULTIMATE) && !triedDuplicateUltimate)
+            // 1. the Ultimate Performance plan we duplicated earlier (powercfg gives the copy a fresh GUID,
+            //    so remember it in settings - otherwise every run would leave another duplicate behind)
+            if (!string.IsNullOrEmpty(s.UltimateScheme) && ContainsGuid(list, s.UltimateScheme)) return s.UltimateScheme;
+            if (ContainsGuid(list, GUID_ULTIMATE)) return GUID_ULTIMATE;
+
+            // 2. duplicate the Ultimate template at most once per install
+            if (!triedDuplicateUltimate)
             {
                 triedDuplicateUltimate = true;
-                RunPowercfg("-duplicatescheme " + GUID_ULTIMATE); // requires elevation; harmless if refused
-                list = ListSchemes();
+                string o = RunPowercfg("-duplicatescheme " + GUID_ULTIMATE); // requires elevation; harmless if refused
+                Match m = GuidRx.Match(o ?? "");
+                if (m.Success)
+                {
+                    string created = m.Value.ToLowerInvariant();
+                    List<string> after = ListSchemes();
+                    if (ContainsGuid(after, created))
+                    {
+                        s.UltimateScheme = created;
+                        s.Save();
+                        return created;
+                    }
+                }
             }
-            if (ContainsGuid(list, GUID_ULTIMATE)) return GUID_ULTIMATE;
-            if (ContainsGuid(list, GUID_HIGH)) return GUID_HIGH;
-            // the user's own high-performance plan (e.g. a duplicated Ultimate) - don't downgrade it
-            if (!string.IsNullOrEmpty(s.OrigPowerPlan) && !SameGuid(s.OrigPowerPlan, GUID_BALANCED) && ContainsGuid(list, s.OrigPowerPlan))
-                return s.OrigPowerPlan;
-            string active = GetActiveScheme();
-            if (active != "" && !SameGuid(active, GUID_BALANCED)) return active;
-            if (ContainsGuid(list, GUID_BALANCED)) return GUID_BALANCED;
-            return "";
+
+            // 3. stock High performance: its template GUID works even while the plan is hidden from powercfg /list
+            return GUID_HIGH;
         }
 
         string ActivePlanLabel()
@@ -566,6 +832,15 @@ namespace Optimizer
             {
                 tempC = hasTemp ? temp : double.NaN;
 
+                if (guardActive)
+                {
+                    // the crash guard owns the CPU cap and the plan while it is active
+                    thermalHot = false;
+                    highLoadTicks = 0;
+                    tempNote = "";
+                    return;
+                }
+
                 if (!s.Enabled || !s.ThermalGuard)
                 {
                     thermalHot = false;
@@ -609,6 +884,220 @@ namespace Optimizer
             }
         }
 
+        // ------------------------------------------------------------------ crash guard
+
+        /// <summary>Turns the crash guard on/off. Turning it off while it is active lifts every restriction.</summary>
+        public void SetCrashGuard(bool on)
+        {
+            Diag.Log("engine.SetCrashGuard");
+            lock (gate)
+            {
+                s.CrashGuard = on;
+                if (!on)
+                {
+                    if (guardActive) ReleaseCrashGuardLocked("crash guard was turned off", true);
+                    detector.Reset();
+                    crashScore = 0;
+                    crashReasons = "";
+                    s.Save();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Called once per UI tick with the latest system reading (CPU, memory, commit, temperature).
+        /// Feeds the detector, engages the crash guard when the machine looks about to crash and
+        /// releases it once the system has been calm for several seconds in a row.
+        /// </summary>
+        public void ObserveSystem(CrashGuardSample sample)
+        {
+            if (sample == null) return;
+            lock (gate)
+            {
+                if (sample.Time == DateTime.MinValue) sample.Time = DateTime.Now;
+                sample.Throttled = thermalThrottled;
+                if (sample.ProcessCount <= 0) sample.ProcessCount = CountProcesses();
+                history.Add(sample);
+                if (history.Count > CrashGuard.HistoryLimit) history.RemoveAt(0);
+
+                if (!s.CrashGuard)
+                {
+                    detector.Reset();
+                    crashScore = 0;
+                    crashReasons = "";
+                    if (guardActive) ReleaseCrashGuardLocked("crash guard was turned off", true);
+                    return;
+                }
+
+                bool trigger, release;
+                int score = detector.Evaluate(sample, s.ThermalLimit, guardActive, out trigger, out release);
+                crashScore = score;
+                crashReasons = detector.LastReasons;
+
+                if (!guardActive && trigger) EngageCrashGuardLocked(sample, score, detector.LastReasons);
+                else if (guardActive && release) ReleaseCrashGuardLocked("stress readings are back to normal", true);
+            }
+        }
+
+        static int CountProcesses()
+        {
+            Process[] procs = null;
+            try { procs = Process.GetProcesses(); } catch { return 0; }
+            int n = procs.Length;
+            for (int i = 0; i < procs.Length; i++) { try { procs[i].Dispose(); } catch { } }
+            return n;
+        }
+
+        /// <summary>Copies of the health history (oldest first) - used by the self-test and the UI sparkline.</summary>
+        public List<CrashGuardSample> GetHistory()
+        {
+            lock (gate) { return new List<CrashGuardSample>(history); }
+        }
+
+        /// <summary>The most recent incident, or null when the guard has never engaged this session.</summary>
+        public CrashIncident LastIncident
+        {
+            get { lock (gate) { return activeIncident; } }
+        }
+
+        void EngageCrashGuardLocked(CrashGuardSample sample, int score, string reasons)
+        {
+            Diag.Log("crashguard.engage score=" + score);
+            guardActive = true;
+            guardSince = DateTime.Now;
+
+            CrashIncident inc = new CrashIncident();
+            inc.DetectedAt = DateTime.Now;
+            inc.Id = inc.DetectedAt.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            inc.Score = score;
+            inc.Reasons = reasons ?? "";
+            inc.Immediate = CrashDetector.Immediate(sample);
+            inc.WasBoosting = s.Enabled;
+            inc.WasTurbo = s.Mode == "turbo";
+            inc.ModeBefore = s.Mode;
+            inc.PlanBefore = PlanLabel(GetActiveScheme());
+            inc.LimitBefore = s.ThermalLimit;
+            inc.ThermalLimit = s.ThermalLimit;
+            inc.AppVersion = "v" + UpdateService.CurrentVersionText;
+
+            List<string> acts = inc.Actions;
+
+            // 1. back the boost off completely
+            if (activeProfileApp.Length > 0) { ClearProfileStateLocked(); acts.Add("Ended the active app profile"); }
+            StopForegroundBoost();
+            if (timerHeld) { ReleaseTimer(); acts.Add("Released the 1 ms system timer (Turbo)"); }
+            if (thermalThrottled || s.ThrottledScheme != "") { ReleaseThrottle(); acts.Add("Released the thermal throttle so it is not stacked on the crash cap"); }
+            if (s.SnapshotValid) { RestorePlanAndRegs(); gameTweaksApplied = false; acts.Add("Restored the original power plan and Windows game settings"); }
+            thermalHot = false;
+            highLoadTicks = 0;
+            tempNote = "";
+
+            // 2. cap the CPU on whatever plan is active now
+            string cap = GetActiveScheme();
+            if (cap != "")
+            {
+                int ac = QueryThrottleMax(cap, false);
+                int dc = QueryThrottleMax(cap, true);
+                if (ac < 0) ac = 100;
+                if (dc < 0) dc = 100;
+                int tAc = Math.Min(CrashGuard.CrashAcCap, ac);
+                int tDc = Math.Min(CrashGuard.CrashDcCap, dc);
+                if (tAc != ac || tDc != dc)
+                {
+                    RunPowercfg("/setacvalueindex " + cap + " SUB_PROCESSOR PROCTHROTTLEMAX " + tAc.ToString(CultureInfo.InvariantCulture));
+                    RunPowercfg("/setdcvalueindex " + cap + " SUB_PROCESSOR PROCTHROTTLEMAX " + tDc.ToString(CultureInfo.InvariantCulture));
+                    RunPowercfg("/setactive " + cap);
+                    guardCapScheme = cap;
+                    guardCapOrigAc = ac;
+                    guardCapOrigDc = dc;
+                    s.CrashCapScheme = cap;
+                    s.CrashCapOrigAc = ac;
+                    s.CrashCapOrigDc = dc;
+                    acts.Add("Capped the CPU at " + tAc + "% on AC / " + tDc + "% on battery (was " + ac + "% / " + dc + "%)");
+                }
+            }
+
+            // 3. lower the priority of the heaviest non-system processes
+            int lowered;
+            guardLowered = CrashGuard.LowerAll(selfPid, 40, out lowered);
+            if (lowered > 0) acts.Add("Lowered " + lowered + " process" + (lowered == 1 ? "" : "es") + " holding the most memory to Below Normal priority");
+            else acts.Add("No process priority needed lowering");
+
+            // 4. snapshot what was running and write the report
+            inc.LoweredCount = lowered;
+            List<ProcSnapshot> procs = CrashGuard.TopProcesses(selfPid, 12);
+            for (int i = 0; i < procs.Count; i++)
+            {
+                if (guardLowered != null && guardLowered.ContainsKey(procs[i].Pid)) { procs[i].Lowered = true; procs[i].Priority = "Below normal"; }
+            }
+            inc.Processes = procs;
+            inc.Samples = new List<CrashGuardSample>(history);
+            acts.Add("Saved a crash report (PDF) and a full log for a repair shop");
+
+            CrashReportFiles files = CrashReportStore.Write(inc);
+            incidentPdf = files.PdfPath ?? "";
+            inc.PdfPath = incidentPdf;
+            activeIncident = inc;
+            incidentSerial++;
+            notice = "Crash guard active \u2014 PC protected, report saved";
+            s.Save();
+        }
+
+        void ReleaseCrashGuardLocked(string reason, bool resumeBoost)
+        {
+            if (!guardActive) return;
+            Diag.Log("crashguard.release " + reason);
+            guardActive = false;
+
+            // 1. give the processes their priorities back
+            CrashGuard.RestorePriorities(guardLowered);
+            guardLowered = null;
+
+            // 2. lift the CPU cap
+            if (guardCapScheme != "")
+            {
+                RunPowercfg("/setacvalueindex " + guardCapScheme + " SUB_PROCESSOR PROCTHROTTLEMAX " + guardCapOrigAc.ToString(CultureInfo.InvariantCulture));
+                RunPowercfg("/setdcvalueindex " + guardCapScheme + " SUB_PROCESSOR PROCTHROTTLEMAX " + guardCapOrigDc.ToString(CultureInfo.InvariantCulture));
+                if (SameGuid(GetActiveScheme(), guardCapScheme)) RunPowercfg("/setactive " + guardCapScheme);
+                guardCapScheme = "";
+                guardCapOrigAc = -1;
+                guardCapOrigDc = -1;
+            }
+            if (s.CrashCapScheme != "")
+            {
+                s.CrashCapScheme = "";
+                s.CrashCapOrigAc = -1;
+                s.CrashCapOrigDc = -1;
+            }
+
+            // 3. note the release in the incident log
+            if (activeIncident != null)
+            {
+                activeIncident.Released = true;
+                activeIncident.ReleasedAt = DateTime.Now;
+                activeIncident.ReleaseReason = reason;
+                CrashReportStore.AppendRelease(activeIncident.Dir, activeIncident.ReleasedAt, reason, activeIncident.LoweredCount);
+            }
+
+            detector.Reset();
+            crashScore = 0;
+            crashReasons = "";
+            thermalHot = false;
+            highLoadTicks = 0;
+
+            if (resumeBoost && s.Enabled)
+            {
+                notice = "Crash guard released \u2014 boost restored";
+                ApplyProfile();
+            }
+            else
+            {
+                notice = "Crash guard released";
+                lastApplied = DateTime.Now;
+                s.Save();
+            }
+        }
+
         // ------------------------------------------------------------------ foreground priority
 
         static bool SkipName(string name)
@@ -644,18 +1133,35 @@ namespace Optimizer
             boostPriority = "";
         }
 
+        /// <summary>Test hook: runs the profile rules as if this process had just come to the front (self-test only).</summary>
+        public void SimulateForeground(string processName, int pid)
+        {
+            lock (gate)
+            {
+                Telemetry.ForegroundInfo fg = new Telemetry.ForegroundInfo();
+                fg.Name = processName ?? "";
+                fg.Pid = pid;
+                UpdateProfileForForegroundLocked(fg);
+            }
+        }
+
         /// <summary>Called once per UI tick: keeps the active foreground app prioritised.</summary>
         public void TickForeground()
         {
             lock (gate)
             {
-                if (!s.Enabled || !s.BoostForeground)
+                Telemetry.ForegroundInfo fg = Telemetry.GetForeground();
+
+                // per-app profiles: switch to the rule of the app in front, restore when it leaves
+                try { UpdateProfileForForegroundLocked(fg); }
+                catch (Exception ex) { Diag.Log("profile tick failed: " + ex.Message); }
+
+                if (!s.Enabled || !s.BoostForeground || guardActive)
                 {
                     if (boostedPid != 0) StopForegroundBoost();
                     return;
                 }
 
-                Telemetry.ForegroundInfo fg = Telemetry.GetForeground();
                 if (fg.Pid == 0 || fg.Pid == selfPid || SkipName(fg.Name))
                 {
                     if (boostedPid != 0) StopForegroundBoost();

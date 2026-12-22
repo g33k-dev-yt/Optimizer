@@ -48,6 +48,7 @@ namespace Optimizer
                 s.Save();
 
                 BoostEngine eng = new BoostEngine(s);
+                string schemesAtStart = RunPowercfg("/list");
                 originalPlan = BoostEngine.GetActiveScheme();
                 L("Original power plan: " + originalPlan);
                 Check("active plan detected", originalPlan.Length == 36, originalPlan);
@@ -421,6 +422,204 @@ namespace Optimizer
                     Environment.SetEnvironmentVariable(UpdateService.FeedUrlEnv, oldFeedUrl);
                     try { UpdateService.DiscardStaged(); } catch { }
                 }
+
+                // ---- 13. per-app profiles + crash guard
+                string profFile = AppProfileStore.FilePath;
+                try { if (File.Exists(profFile)) File.Delete(profFile); } catch { }
+                Check("profile name cleaning",
+                    AppProfileStore.CleanProcess(" \"C:\\Games\\CS2.EXE\" ") == "CS2" &&
+                    AppProfileStore.CleanProcess("chrome.exe") == "chrome" &&
+                    AppProfileStore.CleanProcess("Counter-Strike 2.exe") == "Counter-Strike 2" &&
+                    AppProfileStore.CleanProcess("   ") == "" &&
+                    AppProfileStore.Display("cs2") == "cs2.exe" &&
+                    AppProfileStore.SameProcess("CS2.EXE", "cs2") && !AppProfileStore.SameProcess("cs2", "csgo"),
+                    AppProfileStore.CleanProcess(" \"C:\\Games\\CS2.EXE\" "));
+
+                List<AppProfile> writeRules = new List<AppProfile>();
+                writeRules.Add(new AppProfile("cs2.exe", "Gaming"));
+                writeRules.Add(new AppProfile("CS2", "Quiet"));     // duplicate of cs2: dropped
+                writeRules.Add(new AppProfile("obs64", "   "));     // no preset: dropped
+                writeRules.Add(new AppProfile("chrome", "Late night"));
+                Check("profiles saved", AppProfileStore.Save(writeRules), "");
+                List<AppProfile> readRules = AppProfileStore.Load();
+                Check("profiles round-trip", readRules.Count == 2 && readRules[0].Process == "cs2" && readRules[0].Preset == "Gaming" && readRules[1].Process == "chrome" && readRules[1].Preset == "Late night", readRules.Count.ToString());
+                Check("profile preset resolver", AppProfileStore.Resolve("gaming", null) != null && AppProfileStore.Resolve("nope", null) == null && AppProfileStore.Resolve("late night", loaded) != null, "");
+
+                // engine: a rule applies when its app is in front, the previous setup comes back on switch-away
+                eng.SetPresetResolver(delegate(string name) { return AppProfileStore.Resolve(name, loaded); });
+                List<AppProfile> rules = new List<AppProfile>();
+                rules.Add(new AppProfile("cs2.exe", "Gaming"));
+                rules.Add(new AppProfile("chrome.exe", "Quiet"));
+                rules.Add(new AppProfile("obs64.exe", "No such preset"));
+                bool rulesSaved = eng.SetProfiles(rules);
+                Check("engine stores profiles", rulesSaved && eng.GetProfiles().Count == 3 && eng.GetProfiles()[0].Process == "cs2" && eng.GetProfiles()[0].Preset == "Gaming", eng.GetProfiles().Count.ToString());
+
+                eng.ApplyPreset(builtIns[0]); // Everyday: safe, guard, 88 C, game tweaks, fg boost
+                BoostState b0 = eng.GetState();
+                Check("base preset is Everyday", b0.Enabled && !b0.Turbo && b0.ThermalGuard && b0.ThermalLimit == 88 && b0.GameTweaks && b0.BoostForeground && b0.ActiveProfileApp == "", "");
+
+                eng.SimulateForeground("cs2.exe", 424242);
+                BoostState p1 = eng.GetState();
+                Check("profile applies when its app comes to front", p1.Enabled && p1.Turbo && p1.ThermalGuard && p1.GameTweaks && p1.BoostForeground && p1.ActiveProfileApp == "cs2" && p1.ActiveProfilePreset == "Gaming", "turbo=" + p1.Turbo + " profile=" + p1.ActiveProfileApp + "/" + p1.ActiveProfilePreset);
+                Check("profile notice", p1.Notice == "Profile \u00B7 Gaming for cs2.exe", p1.Notice);
+
+                eng.SimulateForeground("chrome", 424243);
+                BoostState p2 = eng.GetState();
+                Check("second profile takes over directly", p2.Enabled && !p2.Turbo && p2.ThermalLimit == 78 && !p2.GameTweaks && !p2.BoostForeground && p2.ActiveProfileApp == "chrome" && p2.ActiveProfilePreset == "Quiet", "limit=" + p2.ThermalLimit + " profile=" + p2.ActiveProfileApp);
+                Check("profile with game tweaks off restores the registry", RegDword(@"System\GameConfigStore", "GameDVR_Enabled") == regDvrBefore, "");
+
+                eng.SimulateForeground("explorer", 424244);
+                BoostState p3 = eng.GetState();
+                Check("switch-away restores the setup from before the profile", p3.Enabled && !p3.Turbo && p3.ThermalGuard && p3.ThermalLimit == 88 && p3.GameTweaks && p3.BoostForeground && p3.ActiveProfileApp == "" && p3.ActiveProfilePreset == "", "mode=" + (p3.Turbo ? "turbo" : "safe") + " limit=" + p3.ThermalLimit + " game=" + p3.GameTweaks + " fg=" + p3.BoostForeground);
+                Check("switch-away notice", p3.Notice == "Profile off \u00B7 back to Safe boost", p3.Notice);
+
+                eng.SimulateForeground("obs64", 424245);
+                BoostState p4 = eng.GetState();
+                Check("rule with a deleted preset stays dormant", p4.ActiveProfileApp == "" && !p4.Turbo && p4.ThermalLimit == 88 && p4.GameTweaks, "profile=" + p4.ActiveProfileApp);
+
+                // a manual change while a profile is active becomes the new base
+                eng.SimulateForeground("cs2", 424242);
+                eng.SetThermalGuard(false);
+                BoostState p5 = eng.GetState();
+                Check("manual change keeps the profile active", p5.ActiveProfileApp == "cs2" && p5.Turbo && !p5.ThermalGuard, "");
+                eng.SimulateForeground("explorer", 424244);
+                BoostState p6 = eng.GetState();
+                Check("manual change during a profile becomes the restored base", p6.ActiveProfileApp == "" && !p6.Turbo && !p6.ThermalGuard && p6.ThermalLimit == 88 && p6.GameTweaks && p6.BoostForeground, "guard=" + p6.ThermalGuard + " limit=" + p6.ThermalLimit);
+
+                // removing the rule of the app in front falls back at once
+                eng.ApplyPreset(builtIns[0]);
+                eng.SimulateForeground("cs2", 424242);
+                Check("profile re-applies after re-enabling", eng.GetState().ActiveProfileApp == "cs2" && eng.GetState().Turbo, "");
+                List<AppProfile> fewer = new List<AppProfile>();
+                fewer.Add(new AppProfile("chrome", "Quiet"));
+                eng.SetProfiles(fewer);
+                BoostState p7 = eng.GetState();
+                Check("removing the active rule restores the base immediately", p7.ActiveProfileApp == "" && !p7.Turbo && p7.ThermalLimit == 88 && p7.GameTweaks && p7.Notice == "Profile off \u00B7 back to Safe boost", "notice=" + p7.Notice);
+
+                eng.SetProfiles(new List<AppProfile>());
+                eng.ShutdownRestore();
+                Check("profiles file rewritten empty", AppProfileStore.Load().Count == 0, "");
+
+                // turbo plan resolution must reuse its power scheme instead of leaving a new duplicate behind each run
+                int schemesBefore = CountSchemes();
+                eng.SetEnabled(true);
+                eng.SetMode("turbo");
+                string turboNow = BoostEngine.GetActiveScheme();
+                eng.SetMode("safe");
+                eng.SetMode("turbo");
+                eng.SetMode("safe");
+                eng.SetEnabled(false);
+                Check("turbo switches to a non-balanced plan", turboNow != "" && turboNow != BoostEngine.GUID_BALANCED, turboNow);
+                Check("turbo plan resolution creates no extra power schemes", CountSchemes() == schemesBefore, schemesBefore + " -> " + CountSchemes());
+
+                // ---- crash guard
+                rules = new List<AppProfile>();
+                rules.Add(new AppProfile("cs2", "Gaming"));
+                eng.SetProfiles(rules);
+                eng.SetCrashGuard(true);
+                eng.ApplyPreset(builtIns[0]);
+                eng.SimulateForeground("cs2", 424242);
+                BoostState g0 = eng.GetState();
+                Check("crash guard armed before the stress test", g0.CrashGuardEnabled && !g0.CrashGuardActive && g0.ActiveProfileApp == "cs2", "");
+                int origAcBefore = QueryThrottle(originalPlan), origDcBefore = QueryThrottleDc(originalPlan);
+
+                Func<double, double, double, double, CrashGuardSample> mk = delegate(double cpu, double mem, double commit, double temp)
+                {
+                    CrashGuardSample sm = new CrashGuardSample();
+                    sm.Time = DateTime.Now;
+                    sm.CpuPercent = cpu;
+                    sm.MemPercent = mem;
+                    sm.MemTotal = 16UL * 1024 * 1024 * 1024;
+                    sm.MemUsed = (ulong)(sm.MemTotal * (mem / 100.0));
+                    sm.CommitTotal = 20UL * 1024 * 1024 * 1024;
+                    sm.CommitUsed = (ulong)(sm.CommitTotal * (commit / 100.0));
+                    sm.TempC = temp;
+                    sm.ProcessCount = 100;
+                    return sm;
+                };
+
+                // calm readings never trip the guard
+                for (int i = 0; i < 6; i++) eng.ObserveSystem(mk(12, 45, 35, 55));
+                Check("calm readings keep the guard idle", !eng.GetState().CrashGuardActive && eng.GetState().CrashScore < CrashDetector.TriggerScore, "score=" + eng.GetState().CrashScore);
+
+                // stress: pegged CPU + memory nearly full + commit nearly exhausted for 3 seconds
+                for (int i = 0; i < 2; i++) eng.ObserveSystem(mk(99.3, 92, 97, double.NaN));
+                BoostState g1 = eng.GetState();
+                Check("two stressed readings are not enough", !g1.CrashGuardActive && g1.CrashScore >= CrashDetector.TriggerScore, "score=" + g1.CrashScore);
+                eng.ObserveSystem(mk(99.3, 92, 97, double.NaN));
+                BoostState g2 = eng.GetState();
+                Check("third stressed reading engages the crash guard", g2.CrashGuardActive && g2.CrashIncidentCount == 1 && g2.CrashScore >= 60, "active=" + g2.CrashGuardActive + " score=" + g2.CrashScore + " reasons=" + g2.CrashReasons);
+                Check("guard backs the boost off: original plan restored", BoostEngine.GetActiveScheme() == originalPlan, BoostEngine.GetActiveScheme());
+                Check("guard ends the active profile and releases the timer", g2.ActiveProfileApp == "" && !g2.TimerOn, "profile=" + g2.ActiveProfileApp);
+                int capAc = QueryThrottle(originalPlan), capDc = QueryThrottleDc(originalPlan);
+                Check("guard caps the CPU", capAc <= CrashGuard.CrashAcCap && capDc <= CrashGuard.CrashDcCap, capAc + "/" + capDc);
+                Check("cap is persisted for crash recovery", s.CrashCapScheme == originalPlan && File.ReadAllText(tmp).Contains("CrashCapScheme=" + originalPlan), "scheme=" + s.CrashCapScheme);
+                Check("guard restores game registry", RegDword(@"Software\Microsoft\GameBar", "AutoGameModeEnabled") == regAutoBefore && RegDword(@"System\GameConfigStore", "GameDVR_Enabled") == regDvrBefore, "");
+                CrashIncident inc1 = eng.LastIncident;
+                Check("incident recorded", inc1 != null && inc1.Reasons.Contains("CPU pegged") && inc1.WasBoosting && inc1.WasTurbo && inc1.LoweredCount >= 0 && inc1.Samples.Count >= 9 && inc1.Processes.Count > 0, inc1 == null ? "null" : "samples=" + inc1.Samples.Count + " procs=" + inc1.Processes.Count + " lowered=" + inc1.LoweredCount);
+                string pdf1 = g2.CrashLastReportPdf;
+                byte[] pdfBytes = File.Exists(pdf1) ? File.ReadAllBytes(pdf1) : new byte[0];
+                string pdfHead = pdfBytes.Length >= 8 ? Encoding.ASCII.GetString(pdfBytes, 0, 8) : "";
+                string pdfTail = pdfBytes.Length >= 32 ? Encoding.ASCII.GetString(pdfBytes, pdfBytes.Length - 32, 32) : "";
+                Check("report PDF written and well-formed", pdfBytes.Length > 4000 && pdfHead.StartsWith("%PDF-1.4") && pdfTail.Contains("%%EOF"), "size=" + pdfBytes.Length + " head=" + pdfHead.Trim());
+                Check("PDF text keeps extended letters readable", PdfBuilder.CleanText("Us\u0142uga \u0142\u0105czy zako\u0144czy\u0142a \u2013 \u015Bwietnie") == "Usluga laczy zakonczyla - swietnie", PdfBuilder.CleanText("Us\u0142uga \u0142\u0105czy zako\u0144czy\u0142a \u2013 \u015Bwietnie"));
+                string incDir = inc1 == null ? "" : inc1.Dir;
+                Check("report folder has log and summary", incDir.Length > 0 && File.Exists(Path.Combine(incDir, "log.txt")) && File.Exists(Path.Combine(incDir, "summary.txt")) && Path.GetFileName(incDir).StartsWith("incident-"), incDir);
+                string log1 = incDir.Length > 0 && File.Exists(Path.Combine(incDir, "log.txt")) ? File.ReadAllText(Path.Combine(incDir, "log.txt")) : "";
+                Check("report log contains the findings", log1.Contains("Optimizer Crash Guard log") && log1.Contains("CPU pegged") && log1.Contains("Capped the CPU at"), "");
+                Check("reports list picks the incident up", CrashReportStore.Count() >= 1 && CrashReportStore.List().Count >= 1 && CrashReportStore.List()[0].PdfPath == pdf1, "");
+
+                // calm readings for 8 seconds release the guard and lift everything
+                for (int i = 0; i < CrashDetector.ReleaseStreak - 1; i++) eng.ObserveSystem(mk(10, 42, 30, 52));
+                Check("guard still active before the calm streak completes", eng.GetState().CrashGuardActive, "");
+                eng.ObserveSystem(mk(10, 42, 30, 52));
+                BoostState g3 = eng.GetState();
+                Check("guard releases after the calm streak", !g3.CrashGuardActive && g3.CrashScore == 0 && s.CrashCapScheme == "", "active=" + g3.CrashGuardActive);
+                Check("CPU cap lifted back to the original", QueryThrottle(originalPlan) == origAcBefore && QueryThrottleDc(originalPlan) == origDcBefore, QueryThrottle(originalPlan) + "/" + QueryThrottleDc(originalPlan) + " (was " + origAcBefore + "/" + origDcBefore + ")");
+                string log2 = incDir.Length > 0 && File.Exists(Path.Combine(incDir, "log.txt")) ? File.ReadAllText(Path.Combine(incDir, "log.txt")) : "";
+                Check("release is noted in the incident log", log2.Contains("--- Guard released") && log2.Contains("stress readings are back to normal"), "");
+                Check("boost resumes after release", g3.Enabled && g3.TimerOn && g3.Notice == "Crash guard released \u2014 boost restored", g3.Notice);
+                Check("history is bounded", eng.GetHistory().Count <= CrashGuard.HistoryLimit, eng.GetHistory().Count.ToString());
+
+                // a single extreme reading fires at once; switching the guard off lifts everything
+                eng.SimulateForeground("cs2", 424242);
+                eng.ObserveSystem(mk(40, 60, 50, 103.0));
+                BoostState g4 = eng.GetState();
+                Check("extreme single reading engages the guard at once", g4.CrashGuardActive && g4.CrashIncidentCount == 2 && eng.LastIncident != null && eng.LastIncident.Immediate, "active=" + g4.CrashGuardActive + " count=" + g4.CrashIncidentCount);
+                eng.SetCrashGuard(false);
+                BoostState g5 = eng.GetState();
+                Check("turning the guard off while active lifts the cap", !g5.CrashGuardActive && !g5.CrashGuardEnabled && s.CrashCapScheme == "" && QueryThrottle(originalPlan) == origAcBefore && QueryThrottleDc(originalPlan) == origDcBefore, QueryThrottle(originalPlan) + "/" + QueryThrottleDc(originalPlan));
+                Check("second incident recorded on disk", CrashReportStore.Count() == 2 && CrashReportStore.List().Count == 2, CrashReportStore.Count().ToString());
+                eng.ObserveSystem(mk(99.5, 97, 99, 104.0));
+                Check("disabled guard never engages", !eng.GetState().CrashGuardActive && eng.GetState().CrashScore == 0, "score=" + eng.GetState().CrashScore);
+                Check("crash guard setting saved", Settings.Load().CrashGuard == false, "");
+
+                // pausing boost while the guard is active releases the guard
+                eng.SetCrashGuard(true);
+                eng.ObserveSystem(mk(30, 50, 40, 103.0));
+                Check("guard re-arms and engages again", eng.GetState().CrashGuardActive && eng.GetState().CrashIncidentCount == 3, "count=" + eng.GetState().CrashIncidentCount);
+                eng.SetEnabled(false);
+                BoostState g6 = eng.GetState();
+                Check("pausing boost while the guard is active releases the guard", !g6.CrashGuardActive && !g6.Enabled && s.CrashCapScheme == "" && QueryThrottle(originalPlan) == origAcBefore && QueryThrottleDc(originalPlan) == origDcBefore, QueryThrottle(originalPlan) + "/" + QueryThrottleDc(originalPlan));
+
+                // unhandled-exception log lives in the isolated data folder
+                CrashLog.Write("self-test", new InvalidOperationException("probe"));
+                string exLog = CrashLog.FilePath;
+                Check("unhandled-exception log appended", File.Exists(exLog) && exLog.StartsWith(tmpDir, StringComparison.OrdinalIgnoreCase) && File.ReadAllText(exLog).Contains("self-test") && File.ReadAllText(exLog).Contains("probe"), exLog);
+
+                // leave nothing behind
+                eng.SetCrashGuard(true);
+                eng.SetProfiles(new List<AppProfile>());
+                eng.ShutdownRestore();
+                try { if (File.Exists(profFile)) File.Delete(profFile); } catch { }
+
+                // remove the Ultimate Performance copy this test may have duplicated for Turbo
+                if (s.UltimateScheme != "" && schemesAtStart.IndexOf(s.UltimateScheme, StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    Powercfg("/setactive " + originalPlan);
+                    Powercfg("/delete " + s.UltimateScheme);
+                    Check("self-test removes the power scheme copy it created", !RunPowercfg("/list").ToLowerInvariant().Contains(s.UltimateScheme), s.UltimateScheme);
+                }
             }
             catch (Exception ex)
             {
@@ -438,6 +637,7 @@ namespace Optimizer
                 catch { }
                 try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
                 Settings.OverridePath = null;
+                try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true); } catch { }
             }
 
             log.AppendLine(failed == 0 ? "RESULT: ALL PASS" : "RESULT: " + failed + " FAILURE(S)");
@@ -577,6 +777,12 @@ namespace Optimizer
         }
 
         static void Powercfg(string args) { RunPowercfg(args); }
+
+        static int CountSchemes()
+        {
+            string o = RunPowercfg("/list");
+            return System.Text.RegularExpressions.Regex.Matches(o, "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}").Count;
+        }
 
         static int QueryThrottle(string schemeGuid) { return QueryThrottleIndex(schemeGuid, false); }
         static int QueryThrottleDc(string schemeGuid) { return QueryThrottleIndex(schemeGuid, true); }

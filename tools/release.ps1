@@ -60,6 +60,9 @@ if ((Get-Item $exe).FullName -ne $repoExe) {
 if ($NoPush) { Write-Host "-NoPush: skipping git/gh"; exit 0 }
 
 # 4. commit, tag, push
+# git and gh write progress/warnings to stderr, which Windows PowerShell turns into terminating errors
+# when $ErrorActionPreference is Stop - so from here on check $LASTEXITCODE explicitly instead.
+$ErrorActionPreference = "Continue"
 if (-not (git config --get user.name)) { git config user.name "g33k-dev-yt" }
 if (-not (git config --get user.email)) { git config user.email "g33k-dev-yt@users.noreply.github.com" }
 if (git status --porcelain | Select-Object -First 1) {

@@ -20,6 +20,7 @@ namespace Optimizer
         public bool BoostForeground = true;  // raise priority of the active app
         public int ThermalLimit = 88;        // degrees C before throttling
         public bool AutoUpdate = true;       // download and install new versions automatically
+        public bool CrashGuard = true;       // slow the PC down and write a report when a crash looks imminent
         public bool FirstRun = true;         // show window + tray tip on first launch
 
         // ---- snapshot of original system state (so we can always undo) ----
@@ -32,6 +33,10 @@ namespace Optimizer
         public string ThrottledScheme = "";      // scheme we changed PROCTHROTTLEMAX on
         public int ThrottleOrigAc = -1;
         public int ThrottleOrigDc = -1;
+        public string CrashCapScheme = "";       // scheme the crash guard capped PROCTHROTTLEMAX on
+        public int CrashCapOrigAc = -1;
+        public int CrashCapOrigDc = -1;
+        public string UltimateScheme = "";       // Ultimate Performance plan duplicated for Turbo (reused, never duplicated twice)
 
         /// <summary>Used by the self-test so it never touches the real user settings.</summary>
         public static string OverridePath = null;
@@ -91,6 +96,7 @@ namespace Optimizer
                 case "BoostForeground": BoostForeground = ParseBool(v, BoostForeground); break;
                 case "ThermalLimit": ThermalLimit = ParseInt(v, ThermalLimit); break;
                 case "AutoUpdate": AutoUpdate = ParseBool(v, AutoUpdate); break;
+                case "CrashGuard": CrashGuard = ParseBool(v, CrashGuard); break;
                 case "FirstRun": FirstRun = ParseBool(v, FirstRun); break;
                 case "SnapshotValid": SnapshotValid = ParseBool(v, SnapshotValid); break;
                 case "OrigPowerPlan": OrigPowerPlan = v; break;
@@ -101,6 +107,10 @@ namespace Optimizer
                 case "ThrottledScheme": ThrottledScheme = v; break;
                 case "ThrottleOrigAc": ThrottleOrigAc = ParseInt(v, ThrottleOrigAc); break;
                 case "ThrottleOrigDc": ThrottleOrigDc = ParseInt(v, ThrottleOrigDc); break;
+                case "CrashCapScheme": CrashCapScheme = v; break;
+                case "CrashCapOrigAc": CrashCapOrigAc = ParseInt(v, CrashCapOrigAc); break;
+                case "CrashCapOrigDc": CrashCapOrigDc = ParseInt(v, CrashCapOrigDc); break;
+                case "UltimateScheme": UltimateScheme = v; break;
             }
         }
 
@@ -139,6 +149,7 @@ namespace Optimizer
                 sb.AppendLine("BoostForeground=" + (BoostForeground ? "true" : "false"));
                 sb.AppendLine("ThermalLimit=" + ThermalLimit.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("AutoUpdate=" + (AutoUpdate ? "true" : "false"));
+                sb.AppendLine("CrashGuard=" + (CrashGuard ? "true" : "false"));
                 sb.AppendLine("FirstRun=" + (FirstRun ? "true" : "false"));
                 sb.AppendLine("SnapshotValid=" + (SnapshotValid ? "true" : "false"));
                 sb.AppendLine("OrigPowerPlan=" + (OrigPowerPlan ?? ""));
@@ -149,6 +160,10 @@ namespace Optimizer
                 sb.AppendLine("ThrottledScheme=" + (ThrottledScheme ?? ""));
                 sb.AppendLine("ThrottleOrigAc=" + ThrottleOrigAc.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("ThrottleOrigDc=" + ThrottleOrigDc.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("CrashCapScheme=" + (CrashCapScheme ?? ""));
+                sb.AppendLine("CrashCapOrigAc=" + CrashCapOrigAc.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("CrashCapOrigDc=" + CrashCapOrigDc.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("UltimateScheme=" + (UltimateScheme ?? ""));
 
                 string tmp = FilePath + ".tmp";
                 File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));

@@ -1,7 +1,7 @@
 # Optimizer
 
 A tiny, good-looking Windows 11 performance booster for **games and creative apps**.
-One ~270 KB `Optimizer.exe` — no installer, no runtime to download, no telemetry, no accounts.
+One ~350 KB `Optimizer.exe` — no installer, no runtime to download, no telemetry, no accounts.
 The only network traffic is the automatic update check against GitHub Releases (see [Auto-update](#auto-update)).
 
 ![Optimizer with the preset bar](docs/screenshot-safe.png)
@@ -61,10 +61,64 @@ colour. If you change an option by hand, the chip turns off until the settings m
 
 ![New preset dialog](docs/screenshot-new-preset.png)
 
+## App profiles
+
+Profiles let Optimizer follow what you are doing: pick an app and a preset, and whenever that app is in
+front Optimizer applies the preset; when you switch to something else, your previous setup comes back.
+
+- Click **App profiles** at the end of the preset bar to open the manager.
+- Type or pick a running app (the **Running apps ▾** button lists the exes currently open), choose a
+  preset chip, and press **Add profile**. The exe name is stored without `.exe` (`cs2`, `obs64`),
+  case-insensitively.
+- A profile only acts while boosting is on and the crash guard is not active. While a profile is in
+  charge the status chip under the mode switch reads **PROFILE · GAMING** (and a notice names the app).
+- Manual changes you make while a profile is active are remembered as your new "normal" setup, so
+  switching away restores what you last chose — not the setup from before the profile ran.
+- A rule whose preset was deleted stays in the list but stays dormant until you point it at an
+  existing preset. Removing the rule that is currently active restores your normal setup immediately.
+- Up to 24 rules, stored in `%APPDATA%\Optimizer\profiles.ini` (`[profile]` blocks with `Process=`
+  and `Preset=`).
+
+![App profiles dialog](docs/screenshot-profiles.png)
+
+## Crash guard
+
+The crash guard watches the PC while Optimizer runs and, if the machine looks about to freeze or
+blue-screen, it deliberately lowers performance to protect the hardware and writes a report you can
+hand to a repair shop. It is on by default (toggle **Crash guard** in the Boost profile card) and
+only reacts to sustained, extreme readings.
+
+- **What counts as a crash risk** — every second Optimizer scores CPU load, memory pressure, commit
+  charge and CPU temperature. A single extreme value scores high, but the guard engages only when the
+  risk stays at **60+ for 3 readings in a row**, or immediately at **102 °C**, under **120 MB free
+  RAM** (≥ 96 % used), or a near-full commit charge (≥ 98 % with RAM ≥ 95 %). Normal load and
+  short spikes never trigger it.
+- **What it does on trigger** — ends the active app profile, stops boosting, releases the 1 ms timer
+  and any thermal throttle, restores the original power plan and Windows game settings, caps the CPU
+  at **65 % on AC / 60 % on battery** (`PROCTHROTTLEMAX`, original values remembered in
+  `settings.ini`), lowers up to 40 memory-hungry background processes to Below Normal priority, and
+  writes the report before trying anything else.
+- **While active** the status pill reads **CRASH GUARD · PROTECTING**, the crash guard row shows
+  **ACTIVE · risk N**, and the footer button shows **Crash reports · N**. Boosting is paused; once
+  the readings stay calm for 8 ticks in a row the guard releases itself, lifts the CPU cap, and
+  boosting resumes.
+- **If Optimizer is closed or killed while the cap is on**, the next launch lifts the cap from the
+  values saved in `settings.ini` — the limit never stays behind by accident. Turning the guard off
+  in the UI lifts an active cap immediately.
+- **The report** is written to
+  `%APPDATA%\Optimizer\crashguard\incident-<yyyyMMdd-HHmmss>\` as a readable A4 PDF
+  (`report.pdf`, ~3 pages) plus `log.txt` (second-by-second readings and actions) and `summary.txt`:
+  what happened and why, what Optimizer changed, PC hardware/Windows details, health readings with
+  a graph, the busiest processes, recent System event-log errors/warnings (24 h) and notes for the
+  repair shop. The newest 15 incidents are kept; older ones are pruned. The footer's **Crash reports**
+  button lists them with **Open PDF** / **Folder** buttons.
+- **Unhandled errors** are appended to `%APPDATA%\Optimizer\logs\exceptions.log` (rotated to `.old`
+  past 512 KB) so a crash in Optimizer itself leaves a trace.
+
 ## Auto-update
 
 Optimizer keeps itself current. A few seconds after launch (and then every 6 hours) it asks GitHub
-Releases for the latest version, compares it with the version built into the exe (`v1.3.0` next to
+Releases for the latest version, compares it with the version built into the exe (`v1.4.0` next to
 the logo), and if a newer one exists it downloads `Optimizer.exe` into
 `%APPDATA%\Optimizer\update\` in the background.
 
@@ -76,7 +130,7 @@ the logo), and if a newer one exists it downloads `Optimizer.exe` into
 - Every download is verified before it is accepted: SHA-256 checksum against the release's
   `Optimizer.exe.sha256` asset (when present), the exe must report product name `Optimizer` and a
   file version at least as new as the release tag. Anything else is discarded and never run.
-- Click the version label (`v1.3.0`) or tray menu → **Check for updates** to check manually; the
+- Click the version label (`v1.4.0`) or tray menu → **Check for updates** to check manually; the
   pill briefly shows **UP TO DATE** or **UPDATE CHECK FAILED** (network down, no release published
   yet), and hovering the pill repeats the status message.
 - Switch **Auto-update** off in the footer to stop automatic checks entirely: an in-flight download
@@ -183,6 +237,18 @@ local loopback feed: version parsing/comparison, release JSON parsing, up-to-dat
 newer-version paths, checksum mismatch rejection, older-package rejection, staged-package restore
 rules, discard, cancel, and the `--apply-update` helper swapping a target exe.
 
+Section 13 covers the 1.4.0 features: app-profile name cleaning, save/load/resolve round-trip,
+applying a profile on a simulated foreground switch, switching directly between two profiles,
+switch-away restoring the base setup, manual changes becoming the new base, dormant rules for
+deleted presets and removing the active rule; and the crash guard: arming, ignoring single spikes and
+two readings, engaging on the third, restoring the plan/game registry, capping `PROCTHROTTLEMAX` at
+65 % AC / 60 % DC (persisted), lowering processes, writing the incident folder (`report.pdf` valid
+PDF 1.4 + `log.txt` + `summary.txt`), calm-streak release lifting the cap and resuming boost,
+immediate triggers, disabling the guard, shutting down while active, history bounds, the
+extended-letter transliteration in PDF text, the exception log, and the Turbo plan resolving to one
+reused power scheme without creating extra copies. The test deletes its temporary data directory
+and any power scheme copy it created.
+
 ### Debug tracing
 
 Set the environment variable `OPTIMIZER_DEBUG=1` before launching to append a trace to
@@ -198,21 +264,27 @@ Optimizer\
   assets\icon.ico       app + tray icon (generated)
   docs\screenshot-safe.png         main window with the preset bar
   docs\screenshot-new-preset.png   "New preset" dialog
+  docs\screenshot-profiles.png     "App profiles" dialog
   tools\make-icon.ps1   icon generator (System.Drawing)
   tools\release.ps1     one-command release: bump version, build, checksum, tag, push, gh release
   src\
-    AssemblyInfo.cs     product name + version (1.3.0) used by the updater
+    AssemblyInfo.cs     product name + version (1.4.0) used by the updater
     Native.cs           P/Invoke (process priority, timer, CPU/memory sampling)
     Settings.cs         settings.ini + snapshot of original system values
     Presets.cs          Preset model, built-in presets, custom preset store (presets.ini)
-    Telemetry.cs        CPU load, RAM, foreground app, CPU temperature reader
-    BoostEngine.cs      all tweaks: power plans, priority, Game Mode/DVR, timer, thermal guard, restore, ApplyPreset
+    Profiles.cs         App profile model + profiles.ini store
+    Telemetry.cs        CPU load, RAM, commit charge, foreground app, CPU temperature reader
+    BoostEngine.cs      all tweaks: power plans, priority, Game Mode/DVR, timer, thermal guard, app profiles, crash guard, restore, ApplyPreset
+    CrashGuard.cs       risk detector, system sampler, process snapshots, CPU cap, CrashLog
+    CrashReport.cs      incident model, crashguard\incident-* store, hand-written PDF report builder
     UpdateService.cs    GitHub Releases check, verified download, staged update, apply helper launch
     Ui.cs               palette, glass card, toggle switch, mode segment, preset chip, buttons
     PresetDialog.cs     create / edit preset dialog
-    MainWindow.cs       liquid-glass window with preset bar, update pill, footer toggles (built in code)
-    Program.cs          single instance, tray icon, autostart, elevation relaunch, --apply-update helper, shutdown restore
-    SelfTest.cs         headless engine + updater verification (--selftest <log>)
+    ProfilesDialog.cs   app profiles manager dialog
+    ReportsDialog.cs    crash reports list dialog
+    MainWindow.cs       liquid-glass window with preset bar, update pill, crash guard card, footer toggles (built in code)
+    Program.cs          single instance, tray icon, autostart, --apply-update helper, global exception logging, shutdown restore
+    SelfTest.cs         headless engine + updater + crash guard verification (--selftest <log>)
     Diag.cs             opt-in trace log
 ```
 
@@ -227,3 +299,10 @@ Optimizer\
   plan, CPU limit and registry values are restored explicitly and snapshotted for crash recovery.
 - Hardware support for the ACPI thermal zone varies by laptop/desktop firmware; if firmware
   exposes nothing, Optimizer says "No sensor exposed by firmware – load guard active".
+- The crash guard is a heuristic safety net, not a diagnosis: it reacts to sustained high load,
+  memory pressure, commit charge and (when a sensor exists) temperature. A crash it did not see
+  coming, or a hardware fault that happens instantly, is still covered by `exceptions.log` and the
+  Windows System event log. The PDF uses the built-in Helvetica/Courier fonts, so extended letters
+  outside Latin-1 (Polish `ł ą ś`, Czech `ř`, …) are printed in their closest plain-letter form.
+- **Crash guard** applies to the whole PC only while Optimizer is running; closing Optimizer from
+  the tray restores everything it touched, including lifting a crash-guard CPU cap.

@@ -29,16 +29,19 @@ namespace Optimizer
         TextBlock statusPillText;
 
         ModeSegment modeSeg;
-        ToggleSwitch masterSwitch, thermalSwitch, autostartSwitch, gameSwitch, fgSwitch;
-        GlassButton restoreBtn, elevateBtn;
+        ToggleSwitch masterSwitch, thermalSwitch, autostartSwitch, gameSwitch, fgSwitch, crashSwitch;
+        GlassButton restoreBtn, elevateBtn, reportsBtn;
         TextBlock titleText, subText, masterStatus, lastAppliedText, noticeText;
         TextBlock tempValue, tempStatus, tempLimitText, tempNoteText;
         TextBlock cpuValue, memValue, tempMetricValue, memSub;
         Border cpuFill, memFill, tempFill;
         Border cpuTrack, memTrack, tempTrack;
         TextBlock fgName, fgPriority, fgChipText;
-        TextBlock valPower, valTimer, valGame, valFg, valThermal;
-        Ellipse dotPower, dotTimer, dotGame, dotFg, dotThermal;
+        TextBlock valPower, valTimer, valGame, valFg, valThermal, valCrash;
+        Ellipse dotPower, dotTimer, dotGame, dotFg, dotThermal, dotCrash;
+        BoostState lastState;
+        int lastIncidentCount;
+        int reportsLabelCount = -1;
 
         DispatcherTimer timer;
         Task<double> tempTask;
@@ -78,6 +81,8 @@ namespace Optimizer
             this.engine = engine;
             this.settings = settings;
             customPresets = PresetStore.LoadCustom();
+            // per-app profiles resolve their preset names against built-ins + the user's presets
+            engine.SetPresetResolver(delegate(string name) { return AppProfileStore.Resolve(name, customPresets); });
 
             Title = "Optimizer";
             Width = 1000;
@@ -260,7 +265,33 @@ namespace Optimizer
             add.Clicked += delegate { OpenPresetDialog(null); };
             presetChips.Children.Add(add);
 
+            GlassButton apps = new GlassButton("App profiles", false, Palette.Mint, 34);
+            apps.CornerRadius = new CornerRadius(17);
+            apps.Padding = new Thickness(14, 0, 13, 0);
+            apps.VerticalAlignment = VerticalAlignment.Center;
+            apps.Margin = new Thickness(2, 0, 0, 0);
+            ToolTipService.SetToolTip(apps, "Pick a preset for each app: it applies when that app is in front and your previous setup returns when you switch away");
+            apps.Clicked += delegate { OpenProfilesDialog(); };
+            presetChips.Children.Add(apps);
+
             PaintPresetChips(engine.GetState());
+        }
+
+        void OpenProfilesDialog()
+        {
+            if (busy) return;
+            ProfilesDialog dlg = new ProfilesDialog(engine);
+            dlg.Owner = this;
+            dlg.ShowDialog();
+            RefreshUi();
+        }
+
+        void OpenReportsDialog()
+        {
+            ReportsDialog dlg = new ReportsDialog();
+            dlg.Owner = this;
+            dlg.ShowDialog();
+            RefreshUi();
         }
 
         void AddPresetChip(Preset p)
@@ -871,6 +902,8 @@ namespace Optimizer
             rows.Children.Add(ProfileRow("Foreground priority", out valFg, out dotFg, "fg", out fgSwitch));
             rows.Children.Add(Divider());
             rows.Children.Add(ProfileRow("Thermal guard", out valThermal, out dotThermal, null, out dummy));
+            rows.Children.Add(Divider());
+            rows.Children.Add(ProfileRow("Crash guard", out valCrash, out dotCrash, "crash", out crashSwitch));
 
             return WrapCard(card);
         }
@@ -936,6 +969,11 @@ namespace Optimizer
                     ToolTipService.SetToolTip(sw, "Turns Windows Game Mode on and background Game DVR capture off");
                     sw.Toggled += delegate(bool on) { RunEngine(on ? "Enabling Game Mode\u2026" : "Restoring capture settings\u2026", delegate { engine.SetGameTweaks(on); }); };
                 }
+                else if (switchKind == "crash")
+                {
+                    ToolTipService.SetToolTip(sw, "Watches for a likely crash (pegged CPU, no free memory, extreme heat). If it sees one coming it lowers everything and saves a PDF report for a repair shop");
+                    sw.Toggled += delegate(bool on) { RunEngine(on ? "Arming crash guard\u2026" : "Disarming crash guard\u2026", delegate { engine.SetCrashGuard(on); }); };
+                }
                 else
                 {
                     ToolTipService.SetToolTip(sw, "Raises the priority of whichever app is in front");
@@ -994,13 +1032,22 @@ namespace Optimizer
             aul.VerticalAlignment = VerticalAlignment.Center;
             leftRow.Children.Add(aul);
 
+            reportsBtn = new GlassButton("Crash reports", false, Palette.Mint, 30);
+            reportsBtn.CornerRadius = new CornerRadius(15);
+            reportsBtn.Padding = new Thickness(12, 0, 12, 0);
+            reportsBtn.Margin = new Thickness(20, 0, 0, 0);
+            reportsBtn.VerticalAlignment = VerticalAlignment.Center;
+            ToolTipService.SetToolTip(reportsBtn, "Open the reports the Crash Guard wrote \u2014 each one is a PDF you can give to a repair shop");
+            reportsBtn.Clicked += delegate { OpenReportsDialog(); };
+            leftRow.Children.Add(reportsBtn);
+
             StackPanel rightRow = new StackPanel();
             rightRow.Orientation = Orientation.Horizontal;
             rightRow.VerticalAlignment = VerticalAlignment.Center;
             f.Children.Add(rightRow);
             Grid.SetColumn(rightRow, 2);
 
-            TextBlock hint = Ui.Mono("Runs in the background \u00B7 \u2013 minimises to tray", 10, Palette.Dim, FontWeights.Normal);
+            TextBlock hint = Ui.Mono("\u2013 hides to tray", 10, Palette.Dim, FontWeights.Normal);
             hint.Margin = new Thickness(0, 0, 14, 0);
             hint.VerticalAlignment = VerticalAlignment.Center;
             rightRow.Children.Add(hint);
@@ -1163,8 +1210,28 @@ namespace Optimizer
                 }
 
                 engine.UpdateThermal(latestTemp, hasLatestTemp, telemetry.CpuPercent);
+
+                // crash guard: one health reading per second (CPU, memory, commit, temperature)
+                CrashGuardSample sample = new CrashGuardSample();
+                sample.Time = DateTime.Now;
+                sample.CpuPercent = telemetry.CpuPercent;
+                sample.MemPercent = telemetry.MemPercent;
+                sample.MemUsed = telemetry.MemUsed;
+                sample.MemTotal = telemetry.MemTotal;
+                sample.CommitUsed = telemetry.CommitUsed;
+                sample.CommitTotal = telemetry.CommitTotal;
+                sample.TempC = hasLatestTemp ? latestTemp : double.NaN;
+                engine.ObserveSystem(sample);
+
                 engine.TickForeground();
                 RefreshUi();
+
+                if (lastState != null && lastState.CrashIncidentCount > lastIncidentCount)
+                {
+                    lastIncidentCount = lastState.CrashIncidentCount;
+                    Program.ShowTrayTip("Crash guard stepped in",
+                        "Optimizer lowered everything and saved a repair-shop report. Open it from Crash reports.");
+                }
 
                 // transient update messages ("up to date", "check failed") fade away after a few seconds
                 UpdateStatus ust = UpdateService.Snapshot();
@@ -1174,9 +1241,10 @@ namespace Optimizer
                     UpdateService.DismissMessage();
                 }
             }
-            catch
+            catch (Exception ex)
             {
                 // a UI tick must never crash the app
+                CrashLog.Write("UI tick", ex);
             }
         }
 
@@ -1258,7 +1326,7 @@ namespace Optimizer
             RefreshUi();
             Task.Run(delegate
             {
-                try { work(); } catch { }
+                try { work(); } catch (Exception ex) { CrashLog.Write("engine work (" + label + ")", ex); }
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
                     busy = false;
@@ -1274,6 +1342,7 @@ namespace Optimizer
         void RefreshUi()
         {
             BoostState st = engine.GetState();
+            lastState = st;
             bool turbo = st.Turbo;
             Color accent = turbo ? Palette.Ember : Palette.Mint;
             Color accentDeep = turbo ? Palette.EmberDeep : Palette.MintDeep;
@@ -1288,6 +1357,7 @@ namespace Optimizer
             fgSwitch.SetOn(st.BoostForeground, !firstRefresh);
             autostartSwitch.SetOn(settings.Autostart, !firstRefresh);
             autoUpdateSwitch.SetOn(settings.AutoUpdate, !firstRefresh);
+            crashSwitch.SetOn(st.CrashGuardEnabled, !firstRefresh);
 
             // ---- accent driven look
             if (turbo != lastTurboShown || firstRefresh)
@@ -1344,7 +1414,12 @@ namespace Optimizer
             }
 
             // ---- status pill
-            if (st.Enabled)
+            if (st.CrashGuardActive)
+            {
+                statusPillText.Text = "CRASH GUARD \u00B7 PROTECTING";
+                statusPillText.Foreground = Palette.B(Palette.Danger);
+            }
+            else if (st.Enabled)
             {
                 if (st.ThermalThrottled || st.ThermalHot) { statusPillText.Text = "ACTIVE \u00B7 COOLING"; statusPillText.Foreground = Palette.B(Palette.Amber); }
                 else { statusPillText.Text = turbo ? "ACTIVE \u00B7 TURBO" : "ACTIVE \u00B7 SAFE"; statusPillText.Foreground = Palette.B(accent); }
@@ -1413,10 +1488,37 @@ namespace Optimizer
             dotFg.Fill = Palette.A(st.BoostForeground && st.Enabled ? accent : offCol, 0.95);
             dotThermal.Fill = Palette.A(st.ThermalThrottled ? Palette.Danger : (st.ThermalGuard ? accent : offCol), 0.95);
 
+            // ---- crash guard row
+            if (!st.CrashGuardEnabled)
+            {
+                valCrash.Text = "Off";
+                valCrash.Foreground = Palette.B(offCol);
+                dotCrash.Fill = Palette.A(offCol, 0.95);
+            }
+            else if (st.CrashGuardActive)
+            {
+                valCrash.Text = "ACTIVE \u00B7 risk " + st.CrashScore;
+                valCrash.Foreground = Palette.B(Palette.Danger);
+                dotCrash.Fill = Palette.A(Palette.Danger, 0.95);
+            }
+            else
+            {
+                valCrash.Text = "Armed";
+                valCrash.Foreground = Palette.B(accent);
+                dotCrash.Fill = Palette.A(accent, 0.95);
+            }
+
             // game / fg switch accent follows mode
             gameSwitch.SetAccent(accent, accentDeep);
             fgSwitch.SetAccent(accent, accentDeep);
             masterSwitch.SetAccent(accent, accentDeep);
+
+            if (reportsBtn != null && (firstRefresh || reportsLabelCount != st.CrashIncidentCount))
+            {
+                reportsLabelCount = st.CrashIncidentCount;
+                int onDisk = CrashReportStore.Count();
+                reportsBtn.SetText(onDisk > 0 ? "Crash reports \u00B7 " + onDisk : "Crash reports");
+            }
 
             PaintPresetChips(st);
             RefreshUpdateUi();
@@ -1432,7 +1534,17 @@ namespace Optimizer
             fgName.Text = name;
 
             bool boosted = st.Enabled && st.BoostForeground && !string.IsNullOrEmpty(st.BoostProcess) && fg.Name == st.BoostProcess && !string.IsNullOrEmpty(st.BoostPriority);
-            if (boosted)
+            bool profiled = st.Enabled && !string.IsNullOrEmpty(st.ActiveProfilePreset) && AppProfileStore.SameProcess(st.ActiveProfileApp, fg.Name);
+            if (profiled)
+            {
+                Color pc = st.Turbo ? Palette.Ember : Palette.Mint;
+                fgChipText.Text = "PROFILE \u00B7 " + st.ActiveProfilePreset.ToUpperInvariant();
+                fgChipText.Foreground = Palette.B(pc);
+                fgChip.Background = Palette.A(pc, 0.12);
+                fgChip.BorderBrush = Palette.A(pc, 0.4);
+                fgPriority.Text = "pid " + fg.Pid + (string.IsNullOrEmpty(fg.PriorityName) ? "" : " \u00B7 priority " + fg.PriorityName) + " \u00B7 " + st.ActiveProfilePreset + " preset applied";
+            }
+            else if (boosted)
             {
                 fgChipText.Text = st.Turbo ? "BOOSTED \u00B7 HIGH" : "BOOSTED \u00B7 ABOVE NORMAL";
                 fgChipText.Foreground = Palette.B(st.Turbo ? Palette.Ember : Palette.Mint);

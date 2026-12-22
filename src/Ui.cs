@@ -552,6 +552,8 @@ namespace Optimizer
 
         public void SetAccent(Color c) { accent = c; Paint(); }
 
+        public void SetText(string text) { label.Text = text ?? ""; }
+
         void Paint()
         {
             if (primary)

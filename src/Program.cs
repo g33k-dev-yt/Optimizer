@@ -99,6 +99,23 @@ namespace Optimizer
 
             app = new System.Windows.Application();
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+            // last line of defence: log anything that would otherwise take the app down, keep running when we can
+            app.DispatcherUnhandledException += delegate(object s, DispatcherUnhandledExceptionEventArgs e)
+            {
+                CrashLog.Write("UI thread exception", e.Exception);
+                e.Handled = true;
+            };
+            AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
+            {
+                CrashLog.Write("Unhandled exception (terminating=" + e.IsTerminating + ")", e.ExceptionObject as Exception);
+            };
+            TaskScheduler.UnobservedTaskException += delegate(object s, UnobservedTaskExceptionEventArgs e)
+            {
+                CrashLog.Write("Background task exception", e.Exception);
+                e.SetObserved();
+            };
+
             app.Exit += delegate
             {
                 exiting = true;

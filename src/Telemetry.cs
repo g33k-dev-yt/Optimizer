@@ -17,6 +17,9 @@ namespace Optimizer
         public ulong MemTotal { get; private set; }
         public ulong MemUsed { get; private set; }
         public double MemPercent { get; private set; }
+        public ulong CommitTotal { get; private set; }
+        public ulong CommitUsed { get; private set; }
+        public double CommitPercent { get; private set; }
 
         public static bool IsAdmin()
         {
@@ -62,6 +65,10 @@ namespace Optimizer
                 MemTotal = m.ullTotalPhys;
                 MemUsed = m.ullTotalPhys - m.ullAvailPhys;
                 MemPercent = MemTotal > 0 ? (double)MemUsed / (double)MemTotal * 100.0 : 0;
+                // ullTotalPageFile is the commit limit (RAM + page file); the difference is the commit charge
+                CommitTotal = m.ullTotalPageFile;
+                CommitUsed = m.ullTotalPageFile > m.ullAvailPageFile ? m.ullTotalPageFile - m.ullAvailPageFile : 0;
+                CommitPercent = CommitTotal > 0 ? Math.Min(100.0, (double)CommitUsed / (double)CommitTotal * 100.0) : 0;
             }
         }
 

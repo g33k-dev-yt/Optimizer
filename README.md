@@ -22,13 +22,14 @@ defaults, or exit.
 | Thermal guard | Armed (throttles at 88 °C, resumes at 80 °C) | Armed (same) |
 
 - **Foreground boost** only raises the app you are actually using; when you switch to another
-  window the previous app is put back to Normal priority. Elevated (admin) apps are left alone
-  because Windows blocks priority changes from a standard process — the UI shows "ELEVATED APP".
+  window the previous app is put back to Normal priority. Optimizer runs elevated, so even
+  administrator apps can be boosted (Windows blocks a priority change only from a lower-privileged
+  process — in that rare case the UI shows "ELEVATED APP").
 - **Thermal guard** reads the CPU temperature (hardware-monitor WMI namespaces if installed, else
   the ACPI thermal zone) and temporarily caps the CPU at **92 % (AC) / 88 % (DC)**, restoring the
-  exact original value once it cools down. Without a readable sensor (standard, non-admin mode)
-  it falls back to a **load guard**: after 45 s at ≥ 97 % CPU in Turbo it applies the same cap
-  until load drops below 78 %. Status is shown live in the Thermal guard card.
+  exact original value once it cools down. If the firmware exposes no sensor it falls back to a
+  **load guard**: after 45 s at ≥ 97 % CPU in Turbo it applies the same cap until load drops below
+  78 %. Status is shown live in the Thermal guard card.
 - **Temporary files / telemetry**: none. Settings live in `%APPDATA%\Optimizer\settings.ini`.
   The only network access is the update check (`api.github.com`, see [Auto-update](#auto-update)); it
   never sends any personal data and can be switched off with **Auto-update** in the footer.
@@ -169,6 +170,9 @@ restores the machine using an isolated temporary settings file:
 Get-Content "$env:TEMP\optimizer-selftest.log"   # ends with "RESULT: ALL PASS"
 ```
 
+The exe always requests admin rights, so accept the UAC prompt (or run from an elevated terminal);
+when elevated it also checks that the autostart logon task can be created and removed.
+
 It checks: plan detection, Safe/Turbo plan switching, 1 ms timer, Game Mode/DVR registry writes,
 hot→throttle (AC 92 / DC 88)→cool→restore of `PROCTHROTTLEMAX`, crash recovery, restore-defaults,
 settings round-trip, corrupt-settings tolerance, foreground boost tick, the preset system (custom
@@ -216,8 +220,9 @@ Optimizer\
 
 - Power plan changes and the processor-limit cap use `powercfg`; the final `PROCTHROTTLEMAX`
   value is parsed locale-independently from the `powercfg /query` dump.
-- Windows does not let a standard process change the priority of elevated processes, nor expose
-  the ACPI thermal zone — Optimizer reports this in the UI instead of failing silently.
+- Priority changes and the ACPI thermal zone need administrator rights — Optimizer always runs
+  elevated (UAC prompt on launch), so both work out of the box; if a sensor is still missing the UI
+  says so instead of failing silently.
 - The 1 ms timer and process priorities reset automatically when the process exits; the power
   plan, CPU limit and registry values are restored explicitly and snapshotted for crash recovery.
 - Hardware support for the ACPI thermal zone varies by laptop/desktop firmware; if firmware

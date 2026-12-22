@@ -60,14 +60,21 @@ if ((Get-Item $exe).FullName -ne $repoExe) {
 if ($NoPush) { Write-Host "-NoPush: skipping git/gh"; exit 0 }
 
 # 4. commit, tag, push
+if (-not (git config --get user.name)) { git config user.name "g33k-dev-yt" }
+if (-not (git config --get user.email)) { git config user.email "g33k-dev-yt@users.noreply.github.com" }
 if (git status --porcelain | Select-Object -First 1) {
     git add -A
-    git -c user.name="g33k-dev-yt" -c user.email="g33k-dev-yt@users.noreply.github.com" commit -q -m "Optimizer $Version"
+    git commit -q -m "Optimizer $Version"
+    if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
 }
-if (-not (git tag -l $tag)) { git tag -a $tag -m "Optimizer $Version" }
+if (-not (git tag -l $tag)) {
+    git tag -a $tag -m "Optimizer $Version"
+    if ($LASTEXITCODE -ne 0) { throw "git tag failed" }
+}
 git push origin main 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "git push main failed" }
 git push origin $tag 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "git push failed" }
+if ($LASTEXITCODE -ne 0) { throw "git push tag failed" }
 
 # 5. GitHub release with the two assets the updater looks for
 if (-not $Notes) { $Notes = "Optimizer $Version.`n`nBuilt from source at tag $tag. Running copies update automatically." }

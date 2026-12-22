@@ -1,0 +1,164 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+
+namespace Optimizer
+{
+    /// <summary>
+    /// Persistent user settings + the snapshot of original system values needed
+    /// to undo every tweak (even after a crash / forced kill).
+    /// </summary>
+    public sealed class Settings
+    {
+        public bool Enabled = true;          // master boost switch
+        public string Mode = "safe";         // "safe" | "turbo"
+        public bool Autostart = true;        // run at Windows sign-in
+        public bool ThermalGuard = true;     // auto throttle when hot
+        public bool GameTweaks = true;       // Game Mode on, Game DVR capture off
+        public bool BoostForeground = true;  // raise priority of the active app
+        public int ThermalLimit = 88;        // degrees C before throttling
+        public bool AutoUpdate = true;       // download and install new versions automatically
+        public bool FirstRun = true;         // show window + tray tip on first launch
+
+        // ---- snapshot of original system state (so we can always undo) ----
+        public bool SnapshotValid = false;
+        public string OrigPowerPlan = "";
+        public int RegAllowAutoGameMode = -1;    // -1 = value did not exist
+        public int RegAutoGameModeEnabled = -1;
+        public int RegGameDvrEnabled = -1;
+        public int RegAppCaptureEnabled = -1;
+        public string ThrottledScheme = "";      // scheme we changed PROCTHROTTLEMAX on
+        public int ThrottleOrigAc = -1;
+        public int ThrottleOrigDc = -1;
+
+        /// <summary>Used by the self-test so it never touches the real user settings.</summary>
+        public static string OverridePath = null;
+
+        public static string DirPath
+        {
+            get
+            {
+                string p;
+                if (OverridePath != null) p = Path.GetDirectoryName(OverridePath);
+                else p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Optimizer");
+                try { if (!Directory.Exists(p)) Directory.CreateDirectory(p); } catch { }
+                return p;
+            }
+        }
+
+        public static string FilePath
+        {
+            get { return OverridePath != null ? OverridePath : Path.Combine(DirPath, "settings.ini"); }
+        }
+
+        public static Settings Load()
+        {
+            Settings s = new Settings();
+            try
+            {
+                if (!File.Exists(FilePath)) return s;
+                string[] lines = File.ReadAllLines(FilePath, Encoding.UTF8);
+                for (int n = 0; n < lines.Length; n++)
+                {
+                    string line = lines[n].Trim();
+                    if (line.Length == 0 || line[0] == '#' || line[0] == ';') continue;
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim();
+                    string v = line.Substring(eq + 1).Trim();
+                    s.Apply(k, v);
+                }
+            }
+            catch
+            {
+                // corrupt or unreadable settings: keep defaults rather than crashing
+            }
+            s.Sanitize();
+            return s;
+        }
+
+        void Apply(string k, string v)
+        {
+            switch (k)
+            {
+                case "Enabled": Enabled = ParseBool(v, Enabled); break;
+                case "Mode": Mode = (v == "turbo") ? "turbo" : "safe"; break;
+                case "Autostart": Autostart = ParseBool(v, Autostart); break;
+                case "ThermalGuard": ThermalGuard = ParseBool(v, ThermalGuard); break;
+                case "GameTweaks": GameTweaks = ParseBool(v, GameTweaks); break;
+                case "BoostForeground": BoostForeground = ParseBool(v, BoostForeground); break;
+                case "ThermalLimit": ThermalLimit = ParseInt(v, ThermalLimit); break;
+                case "AutoUpdate": AutoUpdate = ParseBool(v, AutoUpdate); break;
+                case "FirstRun": FirstRun = ParseBool(v, FirstRun); break;
+                case "SnapshotValid": SnapshotValid = ParseBool(v, SnapshotValid); break;
+                case "OrigPowerPlan": OrigPowerPlan = v; break;
+                case "RegAllowAutoGameMode": RegAllowAutoGameMode = ParseInt(v, RegAllowAutoGameMode); break;
+                case "RegAutoGameModeEnabled": RegAutoGameModeEnabled = ParseInt(v, RegAutoGameModeEnabled); break;
+                case "RegGameDvrEnabled": RegGameDvrEnabled = ParseInt(v, RegGameDvrEnabled); break;
+                case "RegAppCaptureEnabled": RegAppCaptureEnabled = ParseInt(v, RegAppCaptureEnabled); break;
+                case "ThrottledScheme": ThrottledScheme = v; break;
+                case "ThrottleOrigAc": ThrottleOrigAc = ParseInt(v, ThrottleOrigAc); break;
+                case "ThrottleOrigDc": ThrottleOrigDc = ParseInt(v, ThrottleOrigDc); break;
+            }
+        }
+
+        static bool ParseBool(string v, bool def)
+        {
+            if (string.Equals(v, "true", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(v, "false", StringComparison.OrdinalIgnoreCase)) return false;
+            return def;
+        }
+
+        static int ParseInt(string v, int def)
+        {
+            int r;
+            if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out r)) return r;
+            return def;
+        }
+
+        void Sanitize()
+        {
+            if (Mode != "turbo") Mode = "safe";
+            if (ThermalLimit < 70) ThermalLimit = 70;
+            if (ThermalLimit > 95) ThermalLimit = 95;
+        }
+
+        public void Save()
+        {
+            try
+            {
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("# Optimizer settings");
+                sb.AppendLine("Enabled=" + (Enabled ? "true" : "false"));
+                sb.AppendLine("Mode=" + Mode);
+                sb.AppendLine("Autostart=" + (Autostart ? "true" : "false"));
+                sb.AppendLine("ThermalGuard=" + (ThermalGuard ? "true" : "false"));
+                sb.AppendLine("GameTweaks=" + (GameTweaks ? "true" : "false"));
+                sb.AppendLine("BoostForeground=" + (BoostForeground ? "true" : "false"));
+                sb.AppendLine("ThermalLimit=" + ThermalLimit.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("AutoUpdate=" + (AutoUpdate ? "true" : "false"));
+                sb.AppendLine("FirstRun=" + (FirstRun ? "true" : "false"));
+                sb.AppendLine("SnapshotValid=" + (SnapshotValid ? "true" : "false"));
+                sb.AppendLine("OrigPowerPlan=" + (OrigPowerPlan ?? ""));
+                sb.AppendLine("RegAllowAutoGameMode=" + RegAllowAutoGameMode.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("RegAutoGameModeEnabled=" + RegAutoGameModeEnabled.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("RegGameDvrEnabled=" + RegGameDvrEnabled.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("RegAppCaptureEnabled=" + RegAppCaptureEnabled.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("ThrottledScheme=" + (ThrottledScheme ?? ""));
+                sb.AppendLine("ThrottleOrigAc=" + ThrottleOrigAc.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("ThrottleOrigDc=" + ThrottleOrigDc.ToString(CultureInfo.InvariantCulture));
+
+                string tmp = FilePath + ".tmp";
+                File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
+                if (File.Exists(FilePath)) File.Delete(FilePath);
+                File.Move(tmp, FilePath);
+            }
+            catch
+            {
+                // settings save failure must never take the app down
+            }
+        }
+    }
+}

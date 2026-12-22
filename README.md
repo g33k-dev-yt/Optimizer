@@ -1,0 +1,205 @@
+# Optimizer
+
+A tiny, good-looking Windows 11 performance booster for **games and creative apps**.
+One ~270 KB `Optimizer.exe` — no installer, no runtime to download, no telemetry, no accounts.
+The only network traffic is the automatic update check against GitHub Releases (see [Auto-update](#auto-update)).
+
+![Optimizer with the preset bar](docs/screenshot-safe.png)
+
+## What it does
+
+Pick a profile with the **Safe / Turbo** switch. Everything is reversible: Optimizer snapshots the
+original Windows values before touching anything and puts them back when you pause it, restore
+defaults, or exit.
+
+| Tweak | Safe | Turbo |
+|---|---|---|
+| Power plan | Balanced (or High performance if present) | Ultimate Performance if available, otherwise High performance / your own high-performance plan |
+| Foreground app priority | Above normal, follows whichever app is in front | High, follows the foreground app |
+| System timer resolution | Default | 1.0 ms (smoother frame pacing / lower input latency) |
+| Game Mode | On | On |
+| Game DVR background capture | Off | Off |
+| Thermal guard | Armed (throttles at 88 °C, resumes at 80 °C) | Armed (same) |
+
+- **Foreground boost** only raises the app you are actually using; when you switch to another
+  window the previous app is put back to Normal priority. Elevated (admin) apps are left alone
+  because Windows blocks priority changes from a standard process — the UI shows "ELEVATED APP".
+- **Thermal guard** reads the CPU temperature (hardware-monitor WMI namespaces if installed, else
+  the ACPI thermal zone) and temporarily caps the CPU at **92 % (AC) / 88 % (DC)**, restoring the
+  exact original value once it cools down. Without a readable sensor (standard, non-admin mode)
+  it falls back to a **load guard**: after 45 s at ≥ 97 % CPU in Turbo it applies the same cap
+  until load drops below 78 %. Status is shown live in the Thermal guard card.
+- **Temporary files / telemetry**: none. Settings live in `%APPDATA%\Optimizer\settings.ini`.
+  The only network access is the update check (`api.github.com`, see [Auto-update](#auto-update)); it
+  never sends any personal data and can be switched off with **Auto-update** in the footer.
+
+## Presets
+
+The bar under the title holds ready-made presets plus your own. Clicking a chip applies the whole
+bundle in one step (and switches boosting on); the active chip lights up in the current accent
+colour. If you change an option by hand, the chip turns off until the settings match a preset again.
+
+| Built-in | Mode | Thermal guard | Game Mode + DVR off | Foreground boost |
+|---|---|---|---|---|
+| **Everyday** | Safe | on, 88 °C | on | on |
+| **Gaming** | Turbo | on, 88 °C | on | on |
+| **Creative** | Turbo | on, 90 °C | off | on |
+| **Quiet** | Safe | on, 78 °C | off | off |
+
+**Your own presets**
+
+- Click **+ New preset** at the end of the bar.
+- Name it (up to 24 characters), pick Safe or Turbo, toggle Thermal guard, Game Mode + DVR,
+  Foreground priority boost, and set the throttle temperature with the **− / +** stepper (70–95 °C).
+- **Save preset** (or Enter) saves it, applies it immediately and adds a chip with a small **✕**.
+- **Right-click** a custom chip to edit it; click its **✕** to delete it (the applied settings stay
+  as they are). Built-in chips cannot be edited or removed.
+- Names must be unique (case-insensitive) and can't reuse a built-in name; up to 12 custom presets.
+- Custom presets are stored in `%APPDATA%\Optimizer\presets.ini` and survive restarts. A corrupt or
+  hand-edited file is salvaged entry by entry; bad limits are clamped to 70–95 °C.
+
+![New preset dialog](docs/screenshot-new-preset.png)
+
+## Auto-update
+
+Optimizer keeps itself current. A few seconds after launch (and then every 6 hours) it asks GitHub
+Releases for the latest version, compares it with the version built into the exe (`v1.2.0` next to
+the logo), and if a newer one exists it downloads `Optimizer.exe` into
+`%APPDATA%\Optimizer\update\` in the background.
+
+- The title-bar pill shows progress: **DOWNLOADING v1.3.0 · 42%** → **UPDATE v1.3.0 READY** with a
+  **Restart & update** button. Clicking it restarts Optimizer on the new version right away.
+- You can ignore it: a downloaded update is installed **silently when you exit** (via ✕ or the tray
+  menu) and the new version is used the next time Optimizer starts. A tray notification appears once
+  when an update becomes ready.
+- Every download is verified before it is accepted: SHA-256 checksum against the release's
+  `Optimizer.exe.sha256` asset (when present), the exe must report product name `Optimizer` and a
+  file version at least as new as the release tag. Anything else is discarded and never run.
+- Click the version label (`v1.2.0`) to check for updates manually; the pill briefly shows
+  **UP TO DATE** or **UPDATE CHECK FAILED** (network down, no release published yet).
+- Switch **Auto-update** off in the footer to stop automatic checks entirely (manual checks still
+  work); the setting is saved in `settings.ini` (`AutoUpdate`).
+- The swap itself is done by the new exe in a tiny helper mode: `Optimizer.exe --apply-update <pid>
+  "<path to Optimizer.exe>" [--relaunch]` waits for the old process to exit, copies itself over the
+  target (with retries) and optionally launches it. No admin rights needed unless Optimizer itself
+  is running elevated.
+
+### Publishing a new version
+
+1. Bump the version in `src\AssemblyInfo.cs` (`AssemblyVersion` / `AssemblyFileVersion` /
+   `AssemblyInformationalVersion`, e.g. `1.3.0`).
+2. Build: `powershell -ExecutionPolicy Bypass -File .\build.ps1` → `Optimizer.exe`.
+3. Create the checksum file: `(Get-FileHash .\Optimizer.exe -Algorithm SHA256).Hash.ToLower() + "  Optimizer.exe" | Set-Content Optimizer.exe.sha256 -NoNewline -Encoding ascii`.
+4. Publish a GitHub release on `g33k-dev-yt/Optimizer` with tag `v1.3.0` and upload **both**
+   `Optimizer.exe` and `Optimizer.exe.sha256` as release assets (e.g. `gh release create v1.3.0
+   .\Optimizer.exe .\Optimizer.exe.sha256 --repo g33k-dev-yt/Optimizer --title "Optimizer 1.3.0"`).
+5. Running copies pick it up within 6 hours (or immediately via the version label → check), download
+   it, and install it on next exit or via **Restart & update**.
+
+The feed is `https://api.github.com/repos/g33k-dev-yt/Optimizer/releases/latest`; the updater looks
+for assets literally named `Optimizer.exe` and `Optimizer.exe.sha256`. Set the environment variable
+`OPTIMIZER_UPDATE_URL` to point a test build at a different feed URL.
+
+## Behaviour
+
+- **Starts with Windows** — `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` → `Optimizer.exe --autostart`
+  (toggle in the footer). Starts minimised to the tray.
+- **Lives in the tray** — the title-bar **–** button hides the window to the tray and boosting
+  continues; double-click the tray icon to reopen, right-click for quick actions (Boost on/off,
+  Safe/Turbo, Restore Windows defaults, Exit). The title-bar **✕** button exits Optimizer completely
+  (restoring your Windows settings), just like the tray menu's **Exit**.
+- **Single instance** — launching `Optimizer.exe` again just brings the existing window to the front.
+- **Elevation is optional** — click **Restart as administrator** in the Thermal guard card to run
+  with admin rights; that unlocks the real temperature sensor and lets Turbo create the Ultimate
+  Performance plan. The autostart entry always launches in standard mode (no UAC prompt at logon).
+- **Exit restores everything** — power plan, CPU limits, registry tweaks and priorities go back
+  to their original values. If the process is ever killed, the saved snapshot is used to clean
+  up on the next launch.
+
+## Using it
+
+1. Double-click `Optimizer.exe`.
+2. Flip the big **Safe / Turbo** switch.
+3. Leave it running — it sits in the tray and starts with Windows.
+
+To exit completely: click **✕** in the window's title bar, or right-click the tray icon →
+**Exit Optimizer**.
+
+## Building from source
+
+Requirements: Windows 10/11 with the built-in .NET Framework 4.x compiler (`csc.exe`).
+No Visual Studio, SDK or NuGet needed.
+
+```powershell
+cd Optimizer
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+- `-NoIcon` skips icon generation, `-OutFile <path>` builds somewhere else
+  (useful while an instance is running and `Optimizer.exe` is locked — exit the tray app first).
+- `tools\make-icon.ps1` regenerates `assets\icon.ico` (multi-size: 16–128 DIB, 256 PNG).
+- Sources are C# 5-compatible (works with the .NET Framework 4.x `csc`); UI is WPF built in code,
+  no XAML and no designer.
+
+### Self-test
+
+The engine has a headless end-to-end test that applies every tweak, verifies the result and
+restores the machine using an isolated temporary settings file:
+
+```powershell
+.\Optimizer.exe --selftest "$env:TEMP\optimizer-selftest.log"
+Get-Content "$env:TEMP\optimizer-selftest.log"   # ends with "RESULT: ALL PASS"
+```
+
+It checks: plan detection, Safe/Turbo plan switching, 1 ms timer, Game Mode/DVR registry writes,
+hot→throttle (AC 92 / DC 88)→cool→restore of `PROCTHROTTLEMAX`, crash recovery, restore-defaults,
+settings round-trip, corrupt-settings tolerance, foreground boost tick, the preset system (custom
+preset save/load round-trip, name cleaning, duplicate-name rules, limit clamping, corrupt preset-file
+salvage, every built-in applying fully, applying from paused, switching presets while hot — old plan
+restored, new plan throttled, cooling restores it — and guard-off presets), and the updater against a
+local loopback feed: version parsing/comparison, release JSON parsing, up-to-date / missing-feed /
+newer-version paths, checksum mismatch rejection, older-package rejection, staged-package restore
+rules, discard, cancel, and the `--apply-update` helper swapping a target exe.
+
+### Debug tracing
+
+Set the environment variable `OPTIMIZER_DEBUG=1` before launching to append a trace to
+`%TEMP%\optimizer-debug.log` (UI actions, engine calls). Off by default.
+
+## Layout
+
+```
+Optimizer\
+  Optimizer.exe         compiled app
+  build.ps1             one-command build
+  app.manifest          PerMonitorV2 DPI aware, asInvoker
+  assets\icon.ico       app + tray icon (generated)
+  docs\screenshot-safe.png         main window with the preset bar
+  docs\screenshot-new-preset.png   "New preset" dialog
+  tools\make-icon.ps1   icon generator (System.Drawing)
+  src\
+    AssemblyInfo.cs     product name + version (1.2.0) used by the updater
+    Native.cs           P/Invoke (process priority, timer, CPU/memory sampling)
+    Settings.cs         settings.ini + snapshot of original system values
+    Presets.cs          Preset model, built-in presets, custom preset store (presets.ini)
+    Telemetry.cs        CPU load, RAM, foreground app, CPU temperature reader
+    BoostEngine.cs      all tweaks: power plans, priority, Game Mode/DVR, timer, thermal guard, restore, ApplyPreset
+    UpdateService.cs    GitHub Releases check, verified download, staged update, apply helper launch
+    Ui.cs               palette, glass card, toggle switch, mode segment, preset chip, buttons
+    PresetDialog.cs     create / edit preset dialog
+    MainWindow.cs       liquid-glass window with preset bar, update pill, footer toggles (built in code)
+    Program.cs          single instance, tray icon, autostart, elevation relaunch, --apply-update helper, shutdown restore
+    SelfTest.cs         headless engine + updater verification (--selftest <log>)
+    Diag.cs             opt-in trace log
+```
+
+## Notes & limits
+
+- Power plan changes and the processor-limit cap use `powercfg`; the final `PROCTHROTTLEMAX`
+  value is parsed locale-independently from the `powercfg /query` dump.
+- Windows does not let a standard process change the priority of elevated processes, nor expose
+  the ACPI thermal zone — Optimizer reports this in the UI instead of failing silently.
+- The 1 ms timer and process priorities reset automatically when the process exits; the power
+  plan, CPU limit and registry values are restored explicitly and snapshotted for crash recovery.
+- Hardware support for the ACPI thermal zone varies by laptop/desktop firmware; if firmware
+  exposes nothing, Optimizer says "No sensor exposed by firmware – load guard active".

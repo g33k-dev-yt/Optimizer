@@ -1,0 +1,1492 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+
+namespace Optimizer
+{
+    /// <summary>Main liquid-glass window. All UI is built in code (no XAML, no designer).</summary>
+    public sealed class MainWindow : Window
+    {
+        readonly BoostEngine engine;
+        readonly Settings settings;
+        readonly Telemetry telemetry = new Telemetry();
+        readonly TempReader tempReader = new TempReader();
+
+        // layout pieces
+        Grid host;
+        Canvas glows;
+        Ellipse glowMint, glowEmber, glowCool;
+        Border statusPill, fgChip;
+        Ellipse statusPillDot;
+        TextBlock statusPillText;
+
+        ModeSegment modeSeg;
+        ToggleSwitch masterSwitch, thermalSwitch, autostartSwitch, gameSwitch, fgSwitch;
+        GlassButton restoreBtn, elevateBtn;
+        TextBlock titleText, subText, masterStatus, lastAppliedText, noticeText;
+        TextBlock tempValue, tempStatus, tempLimitText, tempNoteText;
+        TextBlock cpuValue, memValue, tempMetricValue, memSub;
+        Border cpuFill, memFill, tempFill;
+        Border cpuTrack, memTrack, tempTrack;
+        TextBlock fgName, fgPriority, fgChipText;
+        TextBlock valPower, valTimer, valGame, valFg, valThermal;
+        Ellipse dotPower, dotTimer, dotGame, dotFg, dotThermal;
+
+        DispatcherTimer timer;
+        Task<double> tempTask;
+        double latestTemp = double.NaN;
+        bool hasLatestTemp;
+        bool tempAccessDenied;
+        DateTime tempStamp = DateTime.MinValue;
+        int tickCount;
+        bool busy;
+        string busyLabel;
+        string lastNotice = "";
+        DateTime noticeShown = DateTime.MinValue;
+        bool lastTurboShown;
+        bool firstRefresh = true;
+        bool allowClose;
+        double cpuPct, memPct, tempFrac;
+
+        // presets
+        StackPanel presetChips;
+        readonly List<PresetChipView> presetViews = new List<PresetChipView>();
+        readonly List<Preset> customPresets;
+        string selectedPresetName;
+        string selectedPresetKey;
+
+        // auto-update
+        Border updatePill;
+        Ellipse updateDot;
+        TextBlock updatePillText;
+        GlassButton updateBtn;
+        ToggleSwitch autoUpdateSwitch;
+        TextBlock versionLink;
+        DateTime updateTransientAt = DateTime.MinValue;
+        Color curAccent = Palette.Mint, curAccentDeep = Palette.MintDeep;
+
+        public MainWindow(BoostEngine engine, Settings settings)
+        {
+            this.engine = engine;
+            this.settings = settings;
+            customPresets = PresetStore.LoadCustom();
+
+            Title = "Optimizer";
+            Width = 1000;
+            Height = 800;
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            ResizeMode = ResizeMode.NoResize;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            ShowInTaskbar = true;
+            FontFamily = Palette.Sans;
+            UseLayoutRounding = true;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            try { Icon = Program.WindowIcon; } catch { }
+
+            BuildUi();
+
+            Closing += OnClosing;
+            Loaded += OnLoaded;
+            UpdateService.Changed += OnUpdateChanged;
+            RefreshUpdateUi();
+            Diag.Log("MainWindow constructed");
+
+            timer = new DispatcherTimer();
+            timer.Interval = TimeSpan.FromMilliseconds(1000);
+            timer.Tick += OnTick;
+            timer.Start();
+        }
+
+        // ============================================================ construction
+
+        void BuildUi()
+        {
+            Grid outer = new Grid();
+            outer.Margin = new Thickness(26);
+            Content = outer;
+
+            Border shell = new Border();
+            shell.CornerRadius = new CornerRadius(24);
+            LinearGradientBrush bg = new LinearGradientBrush();
+            bg.StartPoint = new Point(0, 0);
+            bg.EndPoint = new Point(1, 1);
+            bg.GradientStops.Add(new GradientStop(Palette.BgTop, 0));
+            bg.GradientStops.Add(new GradientStop(Palette.BgBottom, 1));
+            shell.Background = bg;
+            shell.BorderBrush = Palette.Hairline(0.30, 0.06);
+            shell.BorderThickness = new Thickness(1);
+            DropShadowEffect shadow = new DropShadowEffect();
+            shadow.BlurRadius = 34; shadow.ShadowDepth = 0; shadow.Opacity = 0.6; shadow.Color = Colors.Black;
+            shell.Effect = shadow;
+            outer.Children.Add(shell);
+
+            host = new Grid();
+            shell.Child = host;
+            host.SizeChanged += delegate
+            {
+                if (host.ActualWidth > 0 && host.ActualHeight > 0)
+                    host.Clip = new RectangleGeometry(new Rect(0, 0, host.ActualWidth, host.ActualHeight), 24, 24);
+            };
+
+            // ---- liquid light blobs behind the glass
+            glows = new Canvas();
+            glows.IsHitTestVisible = false;
+            host.Children.Add(glows);
+
+            glowMint = MakeBlob(580, Palette.Mint, 0.34);
+            glowMint.SetValue(Canvas.LeftProperty, -190.0);
+            glowMint.SetValue(Canvas.TopProperty, -230.0);
+            glows.Children.Add(glowMint);
+
+            glowEmber = MakeBlob(540, Palette.Ember, 0.30);
+            glowEmber.SetValue(Canvas.LeftProperty, 600.0);
+            glowEmber.SetValue(Canvas.TopProperty, 330.0);
+            glows.Children.Add(glowEmber);
+
+            glowCool = MakeBlob(360, Color.FromRgb(0x4F, 0xB8, 0xE8), 0.20);
+            glowCool.SetValue(Canvas.LeftProperty, 360.0);
+            glowCool.SetValue(Canvas.TopProperty, -140.0);
+            glows.Children.Add(glowCool);
+
+            // ---- content
+            Grid content = new Grid();
+            content.Margin = new Thickness(28, 20, 28, 22);
+            host.Children.Add(content);
+            content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(40) });
+            content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(46) });
+
+            Grid titleBar = BuildTitleBar();
+            content.Children.Add(titleBar);
+            Grid.SetRow(titleBar, 0);
+
+            Grid presetsBar = BuildPresetsBar();
+            content.Children.Add(presetsBar);
+            Grid.SetRow(presetsBar, 1);
+
+            Grid body = new Grid();
+            body.Margin = new Thickness(0, 12, 0, 0);
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(384) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            content.Children.Add(body);
+            Grid.SetRow(body, 2);
+
+            StackPanel left = new StackPanel();
+            body.Children.Add(left);
+            Grid.SetColumn(left, 0);
+
+            StackPanel right = new StackPanel();
+            body.Children.Add(right);
+            Grid.SetColumn(right, 2);
+
+            left.Children.Add(BuildHeroCard());
+            left.Children.Add(BuildThermalCard());
+
+            right.Children.Add(BuildTelemetryCard());
+            right.Children.Add(BuildProfileCard());
+
+            Grid footer = BuildFooter();
+            content.Children.Add(footer);
+            Grid.SetRow(footer, 3);
+
+            StartGlowAnimations();
+        }
+
+        // ============================================================ presets bar
+
+        Grid BuildPresetsBar()
+        {
+            Grid bar = new Grid();
+            bar.Margin = new Thickness(0, 8, 0, 0);
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            TextBlock eyebrow = Ui.Mono("PRESETS", 10.5, Palette.Dim, FontWeights.Bold);
+            eyebrow.VerticalAlignment = VerticalAlignment.Center;
+            eyebrow.Margin = new Thickness(2, 0, 16, 0);
+            bar.Children.Add(eyebrow);
+
+            ScrollViewer sc = new ScrollViewer();
+            sc.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
+            sc.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            sc.PanningMode = PanningMode.HorizontalOnly;
+            sc.Height = 36;
+            sc.VerticalAlignment = VerticalAlignment.Center;
+            sc.PreviewMouseWheel += delegate(object s, MouseWheelEventArgs e)
+            {
+                if (sc.ScrollableWidth > 0)
+                {
+                    sc.ScrollToHorizontalOffset(sc.HorizontalOffset - Math.Sign(e.Delta) * 72);
+                    e.Handled = true;
+                }
+            };
+            bar.Children.Add(sc);
+            Grid.SetColumn(sc, 1);
+
+            presetChips = new StackPanel();
+            presetChips.Orientation = Orientation.Horizontal;
+            presetChips.VerticalAlignment = VerticalAlignment.Center;
+            sc.Content = presetChips;
+
+            RebuildPresetChips();
+            return bar;
+        }
+
+        void RebuildPresetChips()
+        {
+            presetChips.Children.Clear();
+            presetViews.Clear();
+
+            foreach (Preset p in PresetStore.BuiltIns()) AddPresetChip(p);
+            foreach (Preset p in customPresets) AddPresetChip(p);
+
+            GlassButton add = new GlassButton("+ New preset", false, Palette.Mint, 34);
+            add.CornerRadius = new CornerRadius(17);
+            add.Padding = new Thickness(14, 0, 13, 0);
+            add.VerticalAlignment = VerticalAlignment.Center;
+            ToolTipService.SetToolTip(add, "Create your own preset");
+            add.Clicked += delegate { OpenPresetDialog(null); };
+            presetChips.Children.Add(add);
+
+            PaintPresetChips(engine.GetState());
+        }
+
+        void AddPresetChip(Preset p)
+        {
+            PresetChipView chip = new PresetChipView(p);
+            chip.Clicked += delegate(Preset pr) { SelectPreset(pr); };
+            if (!p.BuiltIn)
+            {
+                chip.RemoveClicked += delegate(Preset pr) { DeletePreset(pr); };
+                chip.EditRequested += delegate(Preset pr) { OpenPresetDialog(pr); };
+            }
+            presetChips.Children.Add(chip);
+            presetViews.Add(chip);
+        }
+
+        void PaintPresetChips(BoostState st)
+        {
+            string key = CurrentKey(st);
+            string activeName = null;
+            if (st.Enabled)
+            {
+                // explicit last choice wins while the options still match it
+                if (selectedPresetName != null && selectedPresetKey == key)
+                {
+                    for (int i = 0; i < presetViews.Count; i++)
+                        if (string.Equals(presetViews[i].Preset.Name, selectedPresetName, StringComparison.OrdinalIgnoreCase)) { activeName = selectedPresetName; break; }
+                }
+                if (activeName == null)
+                {
+                    for (int i = 0; i < presetViews.Count; i++)
+                        if (presetViews[i].Preset.Key == key) { activeName = presetViews[i].Preset.Name; break; }
+                }
+                selectedPresetName = activeName;
+                selectedPresetKey = activeName == null ? null : key;
+            }
+            else
+            {
+                selectedPresetName = null;
+                selectedPresetKey = null;
+            }
+
+            for (int i = 0; i < presetViews.Count; i++)
+            {
+                bool on = activeName != null && string.Equals(presetViews[i].Preset.Name, activeName, StringComparison.OrdinalIgnoreCase);
+                presetViews[i].SetState(on, st.Turbo);
+            }
+        }
+
+        static string CurrentKey(BoostState st)
+        {
+            Preset tmp = new Preset("", false, st.Turbo ? "turbo" : "safe", st.ThermalGuard, st.ThermalLimit, st.GameTweaks, st.BoostForeground);
+            return tmp.Key;
+        }
+
+        void SelectPreset(Preset p)
+        {
+            if (p == null) return;
+            Diag.Log("ui.SelectPreset " + p.Name);
+            selectedPresetName = p.Name;
+            selectedPresetKey = p.Key;
+            RunEngine("Applying " + p.Name + " preset\u2026", delegate { engine.ApplyPreset(p); });
+        }
+
+        void DeletePreset(Preset p)
+        {
+            if (p == null || p.BuiltIn) return;
+            Diag.Log("ui.DeletePreset " + p.Name);
+            customPresets.RemoveAll(delegate(Preset x) { return string.Equals(x.Name, p.Name, StringComparison.OrdinalIgnoreCase); });
+            PresetStore.SaveCustom(customPresets);
+            if (string.Equals(selectedPresetName, p.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                selectedPresetName = null;
+                selectedPresetKey = null;
+            }
+            RebuildPresetChips();
+            engine.SetNotice("Preset deleted \u00B7 " + p.Name);
+            RefreshUi();
+        }
+
+        void OpenPresetDialog(Preset existing)
+        {
+            if (busy) return;
+            if (existing == null && customPresets.Count >= PresetStore.MaxCustom)
+            {
+                engine.SetNotice("Preset limit reached (" + PresetStore.MaxCustom + ") \u2014 delete one first");
+                RefreshUi();
+                return;
+            }
+            List<string> reserved = new List<string>();
+            foreach (Preset b in PresetStore.BuiltIns()) reserved.Add(b.Name);
+
+            PresetDialog dlg = new PresetDialog(existing, customPresets, reserved);
+            dlg.Owner = this;
+            bool ok = dlg.ShowDialog() == true;
+            if (!ok || dlg.Result == null) return;
+
+            Preset made = dlg.Result;
+            if (existing != null)
+            {
+                for (int i = 0; i < customPresets.Count; i++)
+                {
+                    if (string.Equals(customPresets[i].Name, existing.Name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        customPresets[i] = made;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                customPresets.Add(made);
+            }
+            PresetStore.SaveCustom(customPresets);
+            selectedPresetName = made.Name;
+            selectedPresetKey = made.Key;
+            RebuildPresetChips();
+            RunEngine((existing == null ? "Applying " : "Updating ") + made.Name + " preset\u2026", delegate { engine.ApplyPreset(made); });
+        }
+
+        static Ellipse MakeBlob(double size, Color color, double peakAlpha)
+        {
+            Ellipse e = new Ellipse();
+            e.Width = size; e.Height = size;
+            e.IsHitTestVisible = false;
+            RadialGradientBrush rg = new RadialGradientBrush();
+            rg.Center = new Point(0.5, 0.5);
+            rg.GradientOrigin = new Point(0.5, 0.5);
+            rg.RadiusX = 0.5; rg.RadiusY = 0.5;
+            rg.GradientStops.Add(new GradientStop(Color.FromArgb((byte)Math.Round(255 * peakAlpha), color.R, color.G, color.B), 0));
+            rg.GradientStops.Add(new GradientStop(Color.FromArgb((byte)Math.Round(255 * peakAlpha * 0.45), color.R, color.G, color.B), 0.45));
+            rg.GradientStops.Add(new GradientStop(Color.FromArgb(0, color.R, color.G, color.B), 1));
+            e.Fill = rg;
+            return e;
+        }
+
+        void StartGlowAnimations()
+        {
+            // slow liquid drift + breathing opacity, all auto-reversed and forever
+            AnimateBlob(glowMint, 0, 90, 16, 0, 60, 19);
+            AnimateBlob(glowEmber, 0, -80, 20, 0, -50, 15);
+            AnimateBlob(glowCool, 0, -60, 13, 0, 40, 17);
+        }
+
+        static void AnimateBlob(Ellipse e, double x1, double x2, double xSec, double y1, double y2, double ySec)
+        {
+            TranslateTransform tt = new TranslateTransform();
+            e.RenderTransform = tt;
+
+            DoubleAnimation ax = new DoubleAnimation(x1, x2, TimeSpan.FromSeconds(xSec));
+            ax.AutoReverse = true; ax.RepeatBehavior = RepeatBehavior.Forever;
+            ax.EasingFunction = new SineEase() { EasingMode = EasingMode.EaseInOut };
+            tt.BeginAnimation(TranslateTransform.XProperty, ax);
+
+            DoubleAnimation ay = new DoubleAnimation(y1, y2, TimeSpan.FromSeconds(ySec));
+            ay.AutoReverse = true; ay.RepeatBehavior = RepeatBehavior.Forever;
+            ay.EasingFunction = new SineEase() { EasingMode = EasingMode.EaseInOut };
+            tt.BeginAnimation(TranslateTransform.YProperty, ay);
+        }
+
+        // ============================================================ title bar
+
+        Grid BuildTitleBar()
+        {
+            Grid bar = new Grid();
+            bar.Background = Brushes.Transparent;
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            StackPanel brand = new StackPanel();
+            brand.Orientation = Orientation.Horizontal;
+            brand.VerticalAlignment = VerticalAlignment.Center;
+            bar.Children.Add(brand);
+            Grid.SetColumn(brand, 0);
+
+            Image logo = new Image();
+            logo.Width = 26; logo.Height = 26;
+            logo.Source = Program.WindowIconBitmap;
+            RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
+            logo.VerticalAlignment = VerticalAlignment.Center;
+            brand.Children.Add(logo);
+
+            TextBlock word = Ui.Txt("OPTIMIZER", 14, Palette.Ink, FontWeights.SemiBold, Palette.Sans);
+            word.Margin = new Thickness(10, 1, 0, 0);
+            brand.Children.Add(word);
+
+            TextBlock tag = Ui.Mono("BOOST ENGINE", 9.5, Palette.Dim, FontWeights.SemiBold);
+            tag.Margin = new Thickness(10, 2, 0, 0);
+            tag.VerticalAlignment = VerticalAlignment.Center;
+            brand.Children.Add(tag);
+
+            // version label doubles as the manual "check for updates" link
+            versionLink = Ui.Mono("v" + UpdateService.CurrentVersionText, 9.5, Palette.Muted, FontWeights.SemiBold);
+            versionLink.Margin = new Thickness(12, 2, 0, 0);
+            versionLink.VerticalAlignment = VerticalAlignment.Center;
+            versionLink.Cursor = Cursors.Hand;
+            versionLink.Background = Brushes.Transparent;
+            ToolTipService.SetToolTip(versionLink, "Optimizer v" + UpdateService.CurrentVersionText + " \u00B7 click to check for updates");
+            versionLink.MouseEnter += delegate { versionLink.Foreground = Palette.B(Palette.Ink); };
+            versionLink.MouseLeave += delegate { versionLink.Foreground = Palette.B(Palette.Muted); };
+            versionLink.MouseLeftButtonUp += delegate { CheckForUpdatesManually(); };
+            brand.Children.Add(versionLink);
+
+            // update pill (column 1, right aligned, hidden while there is nothing to say)
+            updatePill = new Border();
+            updatePill.CornerRadius = new CornerRadius(14);
+            updatePill.Height = 28;
+            updatePill.Padding = new Thickness(11, 0, 6, 0);
+            updatePill.BorderThickness = new Thickness(1);
+            updatePill.HorizontalAlignment = HorizontalAlignment.Right;
+            updatePill.VerticalAlignment = VerticalAlignment.Center;
+            updatePill.Margin = new Thickness(0, 0, 12, 0);
+            updatePill.Background = Brushes.Transparent;
+            updatePill.Visibility = Visibility.Collapsed;
+            updatePill.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; };
+            StackPanel updateRow = new StackPanel();
+            updateRow.Orientation = Orientation.Horizontal;
+            updateRow.VerticalAlignment = VerticalAlignment.Center;
+            updateDot = new Ellipse();
+            updateDot.Width = 6; updateDot.Height = 6;
+            updateDot.VerticalAlignment = VerticalAlignment.Center;
+            updateRow.Children.Add(updateDot);
+            updatePillText = Ui.Mono("", 10, Palette.Ink, FontWeights.Bold);
+            updatePillText.Margin = new Thickness(7, 1, 4, 0);
+            updatePillText.VerticalAlignment = VerticalAlignment.Center;
+            updateRow.Children.Add(updatePillText);
+            updateBtn = new GlassButton("Restart & update", true, Palette.Mint, 22);
+            updateBtn.CornerRadius = new CornerRadius(11);
+            updateBtn.Padding = new Thickness(10, 0, 10, 0);
+            updateBtn.Margin = new Thickness(6, 0, 0, 0);
+            updateBtn.VerticalAlignment = VerticalAlignment.Center;
+            updateBtn.Visibility = Visibility.Collapsed;
+            ToolTipService.SetToolTip(updateBtn, "Restart Optimizer now on the new version");
+            updateBtn.Clicked += delegate { RestartForUpdate(); };
+            updateRow.Children.Add(updateBtn);
+            updatePill.Child = updateRow;
+            bar.Children.Add(updatePill);
+            Grid.SetColumn(updatePill, 1);
+
+            // status pill
+            statusPill = new Border();
+            statusPill.CornerRadius = new CornerRadius(14);
+            statusPill.Padding = new Thickness(12, 0, 12, 0);
+            statusPill.Height = 28;
+            statusPill.VerticalAlignment = VerticalAlignment.Center;
+            statusPill.BorderThickness = new Thickness(1);
+            statusPill.Margin = new Thickness(0, 0, 14, 0);
+            StackPanel pillRow = new StackPanel();
+            pillRow.Orientation = Orientation.Horizontal;
+            pillRow.VerticalAlignment = VerticalAlignment.Center;
+            statusPillDot = new Ellipse();
+            statusPillDot.Width = 6; statusPillDot.Height = 6;
+            statusPillDot.VerticalAlignment = VerticalAlignment.Center;
+            pillRow.Children.Add(statusPillDot);
+            statusPillText = Ui.Mono("PAUSED", 10.5, Palette.Muted, FontWeights.Bold);
+            statusPillText.Margin = new Thickness(8, 1, 0, 0);
+            pillRow.Children.Add(statusPillText);
+            statusPill.Child = pillRow;
+            bar.Children.Add(statusPill);
+            Grid.SetColumn(statusPill, 2);
+
+            StackPanel wins = new StackPanel();
+            wins.Orientation = Orientation.Horizontal;
+            wins.VerticalAlignment = VerticalAlignment.Center;
+            bar.Children.Add(wins);
+            Grid.SetColumn(wins, 3);
+
+            Border minBtn = TitleButton("\u2013", "Minimise \u2014 hides to the tray, boosting continues", false, delegate { HideToTray(); });
+            minBtn.Name = "TitleMin";
+            wins.Children.Add(minBtn);
+
+            Border closeBtn = TitleButton("\u2715", "Exit Optimizer \u2014 restores your Windows settings", true, delegate { Program.ExitApp(); });
+            closeBtn.Name = "TitleClose";
+            closeBtn.Margin = new Thickness(6, 0, 0, 0);
+            wins.Children.Add(closeBtn);
+
+            // Drag the window only when the press starts on empty title-bar space, never on the buttons or the update pill.
+            bar.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                if (e.ButtonState != MouseButtonState.Pressed) return;
+                DependencyObject src = e.OriginalSource as DependencyObject;
+                if (IsInside(src, wins) || IsInside(src, updatePill)) return;
+                try { DragMove(); } catch { }
+            };
+
+            return bar;
+        }
+
+        static bool IsInside(DependencyObject node, DependencyObject ancestor)
+        {
+            try
+            {
+                while (node != null)
+                {
+                    if (ReferenceEquals(node, ancestor)) return true;
+                    if (node is Visual || node is System.Windows.Media.Media3D.Visual3D) node = VisualTreeHelper.GetParent(node);
+                    else node = LogicalTreeHelper.GetParent(node);
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        static Border TitleButton(string glyph, string tip, bool danger, Action onClick)
+        {
+            Border b = new Border();
+            b.Width = 30; b.Height = 30;
+            b.CornerRadius = new CornerRadius(15);
+            b.Cursor = Cursors.Hand;
+            b.VerticalAlignment = VerticalAlignment.Center;
+            ToolTipService.SetToolTip(b, tip);
+            TextBlock t = Ui.Txt(glyph, 12, Palette.Ink, FontWeights.Normal, Palette.Sans);
+            t.HorizontalAlignment = HorizontalAlignment.Center;
+            t.VerticalAlignment = VerticalAlignment.Center;
+            t.Margin = new Thickness(0, 0, 0, 1);
+            t.IsHitTestVisible = false;
+            b.Child = t;
+
+            bool hover = false, down = false;
+            Action paint = delegate
+            {
+                if (danger && (hover || down)) b.Background = Palette.A(Palette.Danger, down ? 1.0 : 0.85);
+                else if (hover) b.Background = Palette.A(Colors.White, down ? 0.24 : 0.14);
+                else b.Background = Palette.A(Colors.White, 0.04);
+                t.Foreground = Palette.B(danger && hover ? Colors.White : Palette.Ink);
+            };
+            b.MouseEnter += delegate { hover = true; paint(); };
+            b.MouseLeave += delegate { hover = false; down = false; paint(); };
+            // Mark the press as handled so the title bar's DragMove never starts from a button,
+            // and keep mouse capture until release so press-and-drag-away cancels the click.
+            b.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                down = true;
+                paint();
+                try { b.CaptureMouse(); } catch { }
+            };
+            b.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                bool wasDown = down;
+                down = false;
+                try { if (b.IsMouseCaptured) b.ReleaseMouseCapture(); } catch { }
+                paint();
+                if (wasDown && onClick != null) onClick();
+            };
+            b.LostMouseCapture += delegate { if (down) { down = false; paint(); } };
+            paint();
+            return b;
+        }
+
+        // ============================================================ left column
+
+        StackPanel BuildHeroCard()
+        {
+            GlassCard card = new GlassCard(22);
+
+            StackPanel sp = new StackPanel();
+            card.Child = sp;
+
+            modeSeg = new ModeSegment(340, 46);
+            modeSeg.HorizontalAlignment = HorizontalAlignment.Left;
+            modeSeg.Changed += delegate(bool turbo)
+            {
+                RunEngine(turbo ? "Switching to Turbo profile\u2026" : "Switching to Safe profile\u2026",
+                    delegate { engine.SetMode(turbo ? "turbo" : "safe"); });
+            };
+            sp.Children.Add(modeSeg);
+
+            titleText = Ui.Txt("Safe boost", 31, Palette.Ink, FontWeights.SemiBold, Palette.Sans);
+            titleText.Margin = new Thickness(0, 20, 0, 0);
+            sp.Children.Add(titleText);
+
+            subText = Ui.Wrap(Ui.Txt("", 12.5, Palette.Muted, FontWeights.Normal, Palette.Sans));
+            subText.Margin = new Thickness(0, 6, 0, 0);
+            sp.Children.Add(subText);
+
+            Grid master = new Grid();
+            master.Margin = new Thickness(0, 18, 0, 0);
+            master.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            master.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            sp.Children.Add(master);
+
+            StackPanel masterL = new StackPanel();
+            masterL.VerticalAlignment = VerticalAlignment.Center;
+            master.Children.Add(masterL);
+            TextBlock masterTitle = Ui.Txt("Boost active", 14.5, Palette.Ink, FontWeights.SemiBold, Palette.Sans);
+            masterL.Children.Add(masterTitle);
+            masterStatus = Ui.Mono("", 10.5, Palette.Muted, FontWeights.Normal);
+            masterStatus.Margin = new Thickness(0, 4, 0, 0);
+            masterL.Children.Add(masterStatus);
+
+            masterSwitch = new ToggleSwitch(56, 30, Palette.Mint, Palette.MintDeep);
+            masterSwitch.HorizontalAlignment = HorizontalAlignment.Right;
+            masterSwitch.VerticalAlignment = VerticalAlignment.Center;
+            ToolTipService.SetToolTip(masterSwitch, "Master switch. Turning it off restores every Windows setting Optimizer changed.");
+            masterSwitch.Toggled += delegate(bool on)
+            {
+                RunEngine(on ? "Boosting\u2026" : "Restoring Windows settings\u2026", delegate { engine.SetEnabled(on); });
+            };
+            master.Children.Add(masterSwitch);
+            Grid.SetColumn(masterSwitch, 1);
+
+            lastAppliedText = Ui.Mono("", 10, Palette.Dim, FontWeights.Normal);
+            lastAppliedText.Margin = new Thickness(0, 14, 0, 0);
+            sp.Children.Add(lastAppliedText);
+
+            noticeText = Ui.Wrap(Ui.Txt("", 11, Palette.Amber, FontWeights.Normal, Palette.Sans));
+            noticeText.Margin = new Thickness(0, 6, 0, 0);
+            sp.Children.Add(noticeText);
+
+            return WrapCard(card);
+        }
+
+        static StackPanel WrapCard(UIElement card)
+        {
+            StackPanel holder = new StackPanel();
+            holder.Children.Add(card);
+            return holder;
+        }
+
+        StackPanel BuildThermalCard()
+        {
+            GlassCard card = new GlassCard(20);
+            card.Margin = new Thickness(0, 16, 0, 0);
+            StackPanel sp = new StackPanel();
+            card.Child = sp;
+
+            Grid head = new Grid();
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            sp.Children.Add(head);
+
+            StackPanel hl = new StackPanel();
+            hl.Children.Add(Ui.Txt("Thermal guard", 14.5, Palette.Ink, FontWeights.SemiBold, Palette.Sans));
+            TextBlock hs = Ui.Txt("Cuts clocks before the chip overheats", 11, Palette.Muted, FontWeights.Normal, Palette.Sans);
+            hs.Margin = new Thickness(0, 3, 0, 0);
+            hl.Children.Add(hs);
+            head.Children.Add(hl);
+
+            thermalSwitch = new ToggleSwitch(44, 24, Palette.Mint, Palette.MintDeep);
+            thermalSwitch.VerticalAlignment = VerticalAlignment.Center;
+            ToolTipService.SetToolTip(thermalSwitch, "Automatically lowers the CPU limit when it gets too hot");
+            thermalSwitch.Toggled += delegate(bool on)
+            {
+                RunEngine(on ? "Arming thermal guard\u2026" : "Disarming thermal guard\u2026", delegate { engine.SetThermalGuard(on); });
+            };
+            head.Children.Add(thermalSwitch);
+            Grid.SetColumn(thermalSwitch, 1);
+
+            Grid readout = new Grid();
+            readout.Margin = new Thickness(0, 12, 0, 0);
+            readout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            readout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            readout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            sp.Children.Add(readout);
+
+            tempValue = Ui.Mono("\u2014\u00B0C", 34, Palette.Ink, FontWeights.SemiBold);
+            tempValue.Margin = new Thickness(0, 0, 14, 0);
+            readout.Children.Add(tempValue);
+
+            StackPanel rr = new StackPanel();
+            rr.VerticalAlignment = VerticalAlignment.Center;
+            readout.Children.Add(rr);
+            Grid.SetColumn(rr, 2);
+            tempStatus = Ui.Mono("ARMED", 11, Palette.Mint, FontWeights.Bold);
+            tempStatus.HorizontalAlignment = HorizontalAlignment.Right;
+            rr.Children.Add(tempStatus);
+            tempLimitText = Ui.Mono("", 10, Palette.Dim, FontWeights.Normal);
+            tempLimitText.Margin = new Thickness(0, 4, 0, 0);
+            tempLimitText.HorizontalAlignment = HorizontalAlignment.Right;
+            rr.Children.Add(tempLimitText);
+
+            tempNoteText = Ui.Wrap(Ui.Txt("", 11, Palette.Amber, FontWeights.Normal, Palette.Sans));
+            tempNoteText.Margin = new Thickness(0, 8, 0, 0);
+            sp.Children.Add(tempNoteText);
+
+            elevateBtn = new GlassButton("Restart as administrator", false, Palette.Mint, 30);
+            elevateBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            elevateBtn.Margin = new Thickness(0, 10, 0, 0);
+            ToolTipService.SetToolTip(elevateBtn, "Reads the real CPU temperature sensor and can create the Ultimate Performance plan");
+            elevateBtn.Clicked += delegate { Program.RestartElevated(); };
+            sp.Children.Add(elevateBtn);
+
+            return WrapCard(card);
+        }
+
+        // ============================================================ right column
+
+        StackPanel BuildTelemetryCard()
+        {
+            GlassCard card = new GlassCard(20);
+            StackPanel sp = new StackPanel();
+            card.Child = sp;
+
+            sp.Children.Add(Eyebrow("LIVE TELEMETRY"));
+
+            Grid metrics = new Grid();
+            metrics.Margin = new Thickness(0, 14, 0, 0);
+            for (int i = 0; i < 3; i++) metrics.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            sp.Children.Add(metrics);
+
+            TextBlock s1, s2, s3;
+            StackPanel cpuCol = MetricColumn("CPU LOAD", out cpuValue, out cpuTrack, out cpuFill, out s1);
+            metrics.Children.Add(cpuCol);
+
+            StackPanel tempCol = MetricColumn("CPU TEMP", out tempMetricValue, out tempTrack, out tempFill, out s2);
+            tempCol.Margin = new Thickness(16, 0, 16, 0);
+            metrics.Children.Add(tempCol);
+            Grid.SetColumn(tempCol, 1);
+
+            StackPanel memCol = MetricColumn("MEMORY", out memValue, out memTrack, out memFill, out s3);
+            metrics.Children.Add(memCol);
+            Grid.SetColumn(memCol, 2);
+            cpuSubBlock = s1;
+            tempSubBlock = s2;
+            memSubBlock = s3;
+
+            Border divider = new Border();
+            divider.Height = 1;
+            divider.Background = Palette.A(Colors.White, 0.08);
+            divider.Margin = new Thickness(0, 16, 0, 0);
+            sp.Children.Add(divider);
+
+            Grid fgHead = new Grid();
+            fgHead.Margin = new Thickness(0, 14, 0, 0);
+            fgHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            fgHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            sp.Children.Add(fgHead);
+            fgHead.Children.Add(Eyebrow("ACTIVE APP"));
+
+            fgChip = new Border();
+            fgChip.CornerRadius = new CornerRadius(11);
+            fgChip.Height = 22;
+            fgChip.Padding = new Thickness(10, 0, 10, 0);
+            fgChip.BorderThickness = new Thickness(1);
+            fgChipText = Ui.Mono("", 9.5, Palette.Muted, FontWeights.Bold);
+            fgChip.Child = fgChipText;
+            fgHead.Children.Add(fgChip);
+            Grid.SetColumn(fgChip, 1);
+
+            fgName = Ui.Txt("\u2014", 17, Palette.Ink, FontWeights.SemiBold, Palette.Sans);
+            fgName.Margin = new Thickness(0, 8, 0, 0);
+            sp.Children.Add(fgName);
+
+            fgPriority = Ui.Mono("", 10.5, Palette.Muted, FontWeights.Normal);
+            fgPriority.Margin = new Thickness(0, 3, 0, 0);
+            sp.Children.Add(fgPriority);
+
+            return WrapCard(card);
+        }
+
+        TextBlock cpuSubBlock, tempSubBlock, memSubBlock;
+
+        StackPanel MetricColumn(string label, out TextBlock value, out Border track, out Border fill, out TextBlock sub)
+        {
+            StackPanel col = new StackPanel();
+            TextBlock l = Ui.Mono(label, 10, Palette.Dim, FontWeights.Bold);
+            col.Children.Add(l);
+            value = Ui.Mono("\u2014", 26, Palette.Ink, FontWeights.SemiBold);
+            value.Margin = new Thickness(0, 5, 0, 0);
+            col.Children.Add(value);
+            track = new Border();
+            track.Height = 4;
+            track.CornerRadius = new CornerRadius(2);
+            track.Background = Palette.A(Colors.White, 0.10);
+            track.Margin = new Thickness(0, 9, 0, 0);
+            fill = new Border();
+            fill.CornerRadius = new CornerRadius(2);
+            fill.HorizontalAlignment = HorizontalAlignment.Left;
+            fill.Width = 0;
+            fill.Background = Palette.HGrad(Palette.Mint, Palette.MintDeep);
+            track.Child = fill;
+            col.Children.Add(track);
+            sub = Ui.Mono("", 10, Palette.Dim, FontWeights.Normal);
+            sub.Margin = new Thickness(0, 7, 0, 0);
+            sub.Text = " ";
+            col.Children.Add(sub);
+            return col;
+        }
+
+        static TextBlock Eyebrow(string text)
+        {
+            return Ui.Mono(text, 10.5, Palette.Dim, FontWeights.Bold);
+        }
+
+        StackPanel BuildProfileCard()
+        {
+            GlassCard card = new GlassCard(20);
+            card.Margin = new Thickness(0, 16, 0, 0);
+            StackPanel sp = new StackPanel();
+            card.Child = sp;
+
+            sp.Children.Add(Eyebrow("BOOST PROFILE"));
+
+            StackPanel rows = new StackPanel();
+            rows.Margin = new Thickness(0, 8, 0, 0);
+            sp.Children.Add(rows);
+
+            ToggleSwitch dummy;
+            rows.Children.Add(ProfileRow("Power plan", out valPower, out dotPower, null, out dummy));
+            rows.Children.Add(Divider());
+            rows.Children.Add(ProfileRow("System timer", out valTimer, out dotTimer, null, out dummy));
+            rows.Children.Add(Divider());
+            rows.Children.Add(ProfileRow("Game Mode + DVR off", out valGame, out dotGame, "game", out gameSwitch));
+            rows.Children.Add(Divider());
+            rows.Children.Add(ProfileRow("Foreground priority", out valFg, out dotFg, "fg", out fgSwitch));
+            rows.Children.Add(Divider());
+            rows.Children.Add(ProfileRow("Thermal guard", out valThermal, out dotThermal, null, out dummy));
+
+            return WrapCard(card);
+        }
+
+        static Border Divider()
+        {
+            Border d = new Border();
+            d.Height = 1;
+            d.Background = Palette.A(Colors.White, 0.06);
+            d.Margin = new Thickness(0, 2, 0, 2);
+            return d;
+        }
+
+        Grid ProfileRow(string label, out TextBlock value, out Ellipse dot, string switchKind, out ToggleSwitch sw)
+        {
+            sw = null;
+            Grid row = new Grid();
+            row.Height = 38;
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            dot = new Ellipse();
+            dot.Width = 6; dot.Height = 6;
+            dot.Fill = Palette.A(Palette.Mint, 0.9);
+            dot.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(dot);
+
+            TextBlock l = Ui.Txt(label, 13, Palette.Ink, FontWeights.Normal, Palette.Sans);
+            l.Margin = new Thickness(11, 0, 0, 0);
+            l.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(l);
+            Grid.SetColumn(l, 1);
+
+            value = Ui.Mono("", 11.5, Palette.Mint, FontWeights.SemiBold);
+            value.VerticalAlignment = VerticalAlignment.Center;
+
+            if (switchKind == null)
+            {
+                value.HorizontalAlignment = HorizontalAlignment.Right;
+                value.Margin = new Thickness(8, 0, 0, 0);
+                row.Children.Add(value);
+                Grid.SetColumn(value, 2);
+            }
+            else
+            {
+                StackPanel right = new StackPanel();
+                right.Orientation = Orientation.Horizontal;
+                right.VerticalAlignment = VerticalAlignment.Center;
+                right.HorizontalAlignment = HorizontalAlignment.Right;
+                value.Margin = new Thickness(0, 0, 10, 0);
+                right.Children.Add(value);
+
+                sw = new ToggleSwitch(40, 22, Palette.Mint, Palette.MintDeep);
+                sw.VerticalAlignment = VerticalAlignment.Center;
+                right.Children.Add(sw);
+
+                row.Children.Add(right);
+                Grid.SetColumn(right, 2);
+
+                if (switchKind == "game")
+                {
+                    ToolTipService.SetToolTip(sw, "Turns Windows Game Mode on and background Game DVR capture off");
+                    sw.Toggled += delegate(bool on) { RunEngine(on ? "Enabling Game Mode\u2026" : "Restoring capture settings\u2026", delegate { engine.SetGameTweaks(on); }); };
+                }
+                else
+                {
+                    ToolTipService.SetToolTip(sw, "Raises the priority of whichever app is in front");
+                    sw.Toggled += delegate(bool on) { RunEngine(on ? "Enabling priority boost\u2026" : "Disabling priority boost\u2026", delegate { engine.SetBoostForeground(on); }); };
+                }
+            }
+            return row;
+        }
+
+        // ============================================================ footer
+
+        Grid BuildFooter()
+        {
+            Grid f = new Grid();
+            f.Margin = new Thickness(0, 12, 0, 0);
+            f.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            f.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            f.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            StackPanel leftRow = new StackPanel();
+            leftRow.Orientation = Orientation.Horizontal;
+            leftRow.VerticalAlignment = VerticalAlignment.Center;
+            f.Children.Add(leftRow);
+
+            autostartSwitch = new ToggleSwitch(40, 22, Palette.Mint, Palette.MintDeep);
+            autostartSwitch.VerticalAlignment = VerticalAlignment.Center;
+            ToolTipService.SetToolTip(autostartSwitch, "Starts Optimizer minimised to the tray when you sign in to Windows");
+            autostartSwitch.Toggled += delegate(bool on)
+            {
+                settings.Autostart = on;
+                Program.ApplyAutostartSetting(on);
+                settings.Save();
+            };
+            leftRow.Children.Add(autostartSwitch);
+
+            TextBlock al = Ui.Txt("Start with Windows", 12.5, Palette.Muted, FontWeights.Normal, Palette.Sans);
+            al.Margin = new Thickness(10, 0, 0, 0);
+            al.VerticalAlignment = VerticalAlignment.Center;
+            leftRow.Children.Add(al);
+
+            autoUpdateSwitch = new ToggleSwitch(40, 22, Palette.Mint, Palette.MintDeep);
+            autoUpdateSwitch.VerticalAlignment = VerticalAlignment.Center;
+            autoUpdateSwitch.Margin = new Thickness(22, 0, 0, 0);
+            ToolTipService.SetToolTip(autoUpdateSwitch, "Checks GitHub for new Optimizer versions, downloads them in the background and installs them on exit or on demand");
+            autoUpdateSwitch.Toggled += delegate(bool on)
+            {
+                settings.AutoUpdate = on;
+                settings.Save();
+                if (on) UpdateService.CheckAndDownload(false);
+                else if (UpdateService.Snapshot().Phase == UpdatePhase.Checking || UpdateService.Snapshot().Phase == UpdatePhase.Downloading)
+                    UpdateService.CancelPending();
+            };
+            leftRow.Children.Add(autoUpdateSwitch);
+
+            TextBlock aul = Ui.Txt("Auto-update", 12.5, Palette.Muted, FontWeights.Normal, Palette.Sans);
+            aul.Margin = new Thickness(10, 0, 0, 0);
+            aul.VerticalAlignment = VerticalAlignment.Center;
+            leftRow.Children.Add(aul);
+
+            StackPanel rightRow = new StackPanel();
+            rightRow.Orientation = Orientation.Horizontal;
+            rightRow.VerticalAlignment = VerticalAlignment.Center;
+            f.Children.Add(rightRow);
+            Grid.SetColumn(rightRow, 2);
+
+            TextBlock hint = Ui.Mono("Runs in the background \u00B7 \u2013 minimises to tray", 10, Palette.Dim, FontWeights.Normal);
+            hint.Margin = new Thickness(0, 0, 14, 0);
+            hint.VerticalAlignment = VerticalAlignment.Center;
+            rightRow.Children.Add(hint);
+
+            restoreBtn = new GlassButton("Restore Windows defaults", false, Palette.Mint, 34);
+            restoreBtn.VerticalAlignment = VerticalAlignment.Center;
+            ToolTipService.SetToolTip(restoreBtn, "Undo every change Optimizer made and pause boosting");
+            restoreBtn.Clicked += delegate
+            {
+                RunEngine("Restoring Windows defaults\u2026", delegate { engine.RestoreDefaults(); });
+            };
+            rightRow.Children.Add(restoreBtn);
+
+            return f;
+        }
+
+        // ============================================================ auto-update UI
+
+        void OnUpdateChanged()
+        {
+            try
+            {
+                if (Dispatcher != null) Dispatcher.BeginInvoke(new Action(RefreshUpdateUi));
+            }
+            catch { }
+        }
+
+        void CheckForUpdatesManually()
+        {
+            UpdateStatus cur = UpdateService.Snapshot();
+            if (cur.Phase == UpdatePhase.Ready) { RefreshUpdateUi(); return; }
+            UpdateService.CheckAndDownload(true);
+        }
+
+        void RestartForUpdate()
+        {
+            Diag.Log("ui.RestartForUpdate");
+            if (!Program.RestartForUpdate())
+            {
+                engine.SetNotice("Could not start the updater \u2014 exit Optimizer and start it again");
+                RefreshUi();
+            }
+        }
+
+        /// <summary>Paints the title-bar update pill from the UpdateService state.</summary>
+        void RefreshUpdateUi()
+        {
+            if (updatePill == null) return;
+            UpdateStatus st = UpdateService.Snapshot();
+            string msg = "";
+            Color tone = Palette.Muted;
+            bool showBtn = false;
+            bool visible = true;
+
+            switch (st.Phase)
+            {
+                case UpdatePhase.Checking:
+                    if (!st.Manual) visible = false;
+                    else { msg = "CHECKING FOR UPDATES\u2026"; tone = Palette.Muted; }
+                    break;
+                case UpdatePhase.Downloading:
+                    msg = "DOWNLOADING v" + st.LatestVersion + " \u00B7 " + st.Progress + "%";
+                    tone = Palette.Amber;
+                    break;
+                case UpdatePhase.Ready:
+                    msg = "UPDATE v" + st.LatestVersion + " READY";
+                    tone = curAccent;
+                    showBtn = true;
+                    break;
+                case UpdatePhase.UpToDate:
+                    msg = "UP TO DATE \u00B7 v" + UpdateService.CurrentVersionText;
+                    tone = Palette.Mint;
+                    break;
+                case UpdatePhase.Failed:
+                    msg = string.IsNullOrEmpty(st.Message) ? "UPDATE CHECK FAILED" : st.Message.ToUpperInvariant();
+                    tone = Palette.Danger;
+                    break;
+                default:
+                    visible = false;
+                    break;
+            }
+
+            bool transient = st.Phase == UpdatePhase.UpToDate || st.Phase == UpdatePhase.Failed;
+            if (transient)
+            {
+                if (updateTransientAt == DateTime.MinValue) updateTransientAt = DateTime.Now;
+            }
+            else
+            {
+                updateTransientAt = DateTime.MinValue;
+            }
+
+            if (!visible)
+            {
+                updatePill.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            updatePill.Visibility = Visibility.Visible;
+            updatePillText.Text = msg;
+            updatePillText.Foreground = Palette.B(tone);
+            updatePill.Background = Palette.A(tone, 0.10);
+            updatePill.BorderBrush = Palette.A(tone, 0.34);
+            updatePill.Padding = new Thickness(11, 0, showBtn ? 4 : 11, 0);
+            updateDot.Fill = Palette.B(tone);
+            updateBtn.Visibility = showBtn ? Visibility.Visible : Visibility.Collapsed;
+            if (showBtn) updateBtn.SetAccent(curAccent);
+        }
+
+        // ============================================================ lifecycle
+
+        void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            // apply the saved profile in the background (never blocks the first frame)
+            RunEngine(settings.Enabled ? "Applying profile\u2026" : null, null);
+            RefreshUi();
+            StartTempRead();
+        }
+
+        void StartTempRead()
+        {
+            if (tempTask != null && !tempTask.IsCompleted) return;
+            tempTask = Task.Factory.StartNew(delegate
+            {
+                double t;
+                try { t = tempReader.Read(); }
+                catch { t = double.NaN; }
+                return t;
+            });
+        }
+
+        void OnTick(object sender, EventArgs e)
+        {
+            tickCount++;
+            try
+            {
+                telemetry.Sample();
+
+                // temperature sample arrives from the background reader
+                if (tempTask != null && tempTask.IsCompleted)
+                {
+                    try
+                    {
+                        double t = tempTask.Result;
+                        hasLatestTemp = !double.IsNaN(t);
+                        latestTemp = t;
+                        tempStamp = DateTime.Now;
+                        if (double.IsNaN(t)) tempAccessDenied = tempReader.AccessDenied;
+                    }
+                    catch { }
+                    tempTask = null;
+                }
+                // refresh every ~3 s, or sooner while the sensor is still unknown
+                bool stale = (DateTime.Now - tempStamp).TotalSeconds >= 3;
+                if (tempTask == null && (stale || (!hasLatestTemp && tickCount % 2 == 0)) && tickCount > 1)
+                {
+                    // don't hammer WMI when no sensor exists: retry every 15 s in that case
+                    if (hasLatestTemp || tickCount % 15 == 0 || tickCount <= 3) StartTempRead();
+                }
+
+                engine.UpdateThermal(latestTemp, hasLatestTemp, telemetry.CpuPercent);
+                engine.TickForeground();
+                RefreshUi();
+
+                // transient update messages ("up to date", "check failed") fade away after a few seconds
+                UpdateStatus ust = UpdateService.Snapshot();
+                if ((ust.Phase == UpdatePhase.UpToDate || ust.Phase == UpdatePhase.Failed)
+                    && updateTransientAt != DateTime.MinValue && (DateTime.Now - updateTransientAt).TotalSeconds > 6)
+                {
+                    UpdateService.DismissMessage();
+                }
+            }
+            catch
+            {
+                // a UI tick must never crash the app
+            }
+        }
+
+        void HideToTray()
+        {
+            Diag.Log("ui.HideToTray");
+            Hide();
+            if (settings.FirstRun)
+            {
+                settings.FirstRun = false;
+                settings.Save();
+                Program.ShowTrayTip("Optimizer is still boosting in the background", "Double-click the tray icon to reopen. Right-click it to exit.");
+            }
+        }
+
+        public void ShowFromTray()
+        {
+            if (!IsVisible) Show();
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+            Topmost = true; Topmost = false;
+            Focus();
+        }
+
+        void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            if (!allowClose)
+            {
+                e.Cancel = true;
+                HideToTray();
+            }
+        }
+
+        /// <summary>Called right before the app really exits.</summary>
+        public void PrepareExit()
+        {
+            allowClose = true;
+            timer.Stop();
+            try { UpdateService.Changed -= OnUpdateChanged; } catch { }
+        }
+
+        public bool IsBusy { get { return busy; } }
+
+        // ============================================================ actions
+
+        public void ToggleMasterFromTray()
+        {
+            bool target = !engine.GetState().Enabled;
+            RunEngine(target ? "Boosting\u2026" : "Restoring Windows settings\u2026", delegate { engine.SetEnabled(target); });
+        }
+
+        public void SetModeFromTray(bool turbo)
+        {
+            RunEngine(turbo ? "Switching to Turbo profile\u2026" : "Switching to Safe profile\u2026", delegate { engine.SetMode(turbo ? "turbo" : "safe"); });
+        }
+
+        public void RestoreDefaultsFromTray()
+        {
+            RunEngine("Restoring Windows defaults\u2026", delegate { engine.RestoreDefaults(); });
+        }
+
+        void RunEngine(string label, Action work)
+        {
+            Diag.Log("ui.RunEngine label=" + label + " work=" + (work != null) + " busy=" + busy);
+            if (work == null)
+            {
+                // initial apply on the UI thread is fine: the window is not interactive yet,
+                // but run it in the background anyway so the first paint stays instant
+                Task.Run(delegate
+                {
+                    try { engine.SetEnabled(engine.Settings.Enabled); } catch { }
+                    Dispatcher.BeginInvoke(new Action(delegate { Program.UpdateTray(); RefreshUi(); }));
+                });
+                return;
+            }
+            if (busy) return;
+            busy = true;
+            busyLabel = label;
+            RefreshUi();
+            Task.Run(delegate
+            {
+                try { work(); } catch { }
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    busy = false;
+                    busyLabel = null;
+                    Program.UpdateTray();
+                    RefreshUi();
+                }));
+            });
+        }
+
+        // ============================================================ refresh
+
+        void RefreshUi()
+        {
+            BoostState st = engine.GetState();
+            bool turbo = st.Turbo;
+            Color accent = turbo ? Palette.Ember : Palette.Mint;
+            Color accentDeep = turbo ? Palette.EmberDeep : Palette.MintDeep;
+            curAccent = accent;
+            curAccentDeep = accentDeep;
+
+            // ---- toggles / segment
+            modeSeg.SetTurbo(turbo, !firstRefresh && turbo != lastTurboShown);
+            masterSwitch.SetOn(st.Enabled, !firstRefresh);
+            thermalSwitch.SetOn(st.ThermalGuard, !firstRefresh);
+            gameSwitch.SetOn(st.GameTweaks, !firstRefresh);
+            fgSwitch.SetOn(st.BoostForeground, !firstRefresh);
+            autostartSwitch.SetOn(settings.Autostart, !firstRefresh);
+            autoUpdateSwitch.SetOn(settings.AutoUpdate, !firstRefresh);
+
+            // ---- accent driven look
+            if (turbo != lastTurboShown || firstRefresh)
+            {
+                glowEmber.Opacity = turbo ? 1.0 : 0.30;
+                AnimateOpacity(glowEmber, turbo ? 1.0 : 0.30, 500);
+                Color pillAccent = st.Enabled ? accent : Palette.Dim;
+                statusPill.Background = Palette.A(pillAccent, 0.12);
+                statusPill.BorderBrush = Palette.A(pillAccent, 0.42);
+                statusPillDot.Fill = Palette.B(pillAccent);
+            }
+
+            // ---- hero
+            if (st.Enabled)
+            {
+                titleText.Text = turbo ? "Turbo boost" : "Safe boost";
+                subText.Text = turbo
+                    ? "Maximum clocks, a 1 ms system timer and high priority for the app in front. Thermal guard stays on."
+                    : "Foreground priority, Game Mode and steady thermals. Nothing aggressive, everything reversible.";
+                masterStatus.Text = turbo ? "On \u00B7 Turbo profile" : "On \u00B7 Safe profile";
+            }
+            else
+            {
+                titleText.Text = "Boost paused";
+                subText.Text = "Windows is running on its own settings. Flip the switch and Optimizer re-applies your profile.";
+                masterStatus.Text = "Off \u00B7 nothing changed";
+            }
+
+            if (busy && !string.IsNullOrEmpty(busyLabel))
+            {
+                lastAppliedText.Text = busyLabel;
+                lastAppliedText.Foreground = Palette.B(accent);
+            }
+            else if (st.LastApplied != DateTime.MinValue)
+            {
+                lastAppliedText.Text = "Last applied " + st.LastApplied.ToString("HH:mm:ss");
+                lastAppliedText.Foreground = Palette.B(Palette.Dim);
+            }
+            else
+            {
+                lastAppliedText.Text = "";
+            }
+
+            if (!string.IsNullOrEmpty(st.Notice) && st.Notice != lastNotice)
+            {
+                lastNotice = st.Notice;
+                noticeShown = DateTime.Now;
+                noticeText.Text = st.Notice;
+            }
+            else if (noticeShown != DateTime.MinValue && (DateTime.Now - noticeShown).TotalSeconds > 6)
+            {
+                noticeText.Text = "";
+                noticeShown = DateTime.MinValue;
+            }
+
+            // ---- status pill
+            if (st.Enabled)
+            {
+                if (st.ThermalThrottled || st.ThermalHot) { statusPillText.Text = "ACTIVE \u00B7 COOLING"; statusPillText.Foreground = Palette.B(Palette.Amber); }
+                else { statusPillText.Text = turbo ? "ACTIVE \u00B7 TURBO" : "ACTIVE \u00B7 SAFE"; statusPillText.Foreground = Palette.B(accent); }
+            }
+            else
+            {
+                statusPillText.Text = "PAUSED";
+                statusPillText.Foreground = Palette.B(Palette.Muted);
+            }
+
+            // ---- thermal card
+            if (double.IsNaN(st.TempC)) tempValue.Text = "\u2014\u00B0C";
+            else tempValue.Text = Math.Round(st.TempC).ToString("0") + "\u00B0C";
+            tempValue.Foreground = Palette.B(st.ThermalThrottled ? Palette.Danger : Palette.Ink);
+
+            if (!st.ThermalGuard) { tempStatus.Text = "OFF"; tempStatus.Foreground = Palette.B(Palette.Dim); }
+            else if (st.ThermalThrottled) { tempStatus.Text = "THROTTLED \u00B7 COOLING"; tempStatus.Foreground = Palette.B(Palette.Danger); }
+            else if (!st.Enabled) { tempStatus.Text = "STANDBY"; tempStatus.Foreground = Palette.B(Palette.Muted); }
+            else if (!string.IsNullOrEmpty(st.TempNote)) { tempStatus.Text = "LOAD GUARD"; tempStatus.Foreground = Palette.B(Palette.Amber); }
+            else { tempStatus.Text = "ARMED"; tempStatus.Foreground = Palette.B(Palette.Mint); }
+            tempLimitText.Text = "Throttles at " + st.ThermalLimit + "\u00B0C \u00B7 resumes at " + Math.Max(60, st.ThermalLimit - 8) + "\u00B0C";
+
+            string note = st.ThermalGuard ? st.TempNote : "";
+            if (note != tempNoteText.Text) tempNoteText.Text = note;
+            elevateBtn.Visibility = st.Admin ? Visibility.Collapsed : Visibility.Visible;
+            elevateBtn.Margin = new Thickness(0, string.IsNullOrEmpty(note) ? 8 : 6, 0, 0);
+
+            // ---- telemetry numbers
+            cpuPct = telemetry.CpuPercent;
+            memPct = telemetry.MemPercent;
+            tempFrac = double.IsNaN(st.TempC) ? 0 : Math.Max(0, Math.Min(1, st.TempC / 100.0));
+
+            cpuValue.Text = Math.Round(cpuPct).ToString("0") + "%";
+            memValue.Text = Math.Round(memPct).ToString("0") + "%";
+            tempMetricValue.Text = double.IsNaN(st.TempC) ? "\u2014" : Math.Round(st.TempC).ToString("0") + "\u00B0";
+            if (memSubBlock != null)
+                memSubBlock.Text = string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.0} / {1:0.0} GB used", telemetry.MemUsed / 1073741824.0, telemetry.MemTotal / 1073741824.0);
+            if (cpuSubBlock != null)
+                cpuSubBlock.Text = st.Enabled ? (st.Turbo ? "Turbo priority" : "Safe priority") : "Not boosting";
+            if (tempSubBlock != null)
+            {
+                if (double.IsNaN(st.TempC)) tempSubBlock.Text = st.Admin ? "No sensor" : "Needs admin";
+                else tempSubBlock.Text = st.TempC >= st.ThermalLimit ? "Over limit" : "Normal";
+            }
+            ApplyBarWidths(accentDeep, turbo);
+            UpdateForegroundLabels(st);
+
+            // ---- profile rows
+            valPower.Text = st.Enabled ? st.ActivePlanLabel : "Paused";
+            valTimer.Text = st.TimerOn ? "1.0 ms" : "Default";
+            valFg.Text = !st.BoostForeground ? "Off" : (string.IsNullOrEmpty(st.BoostPriority) ? "Standby" : st.BoostPriority);
+            valGame.Visibility = Visibility.Collapsed;
+            if (!st.ThermalGuard) valThermal.Text = "Off";
+            else if (st.ThermalThrottled) valThermal.Text = "Cooling \u00B7 92% cap";
+            else valThermal.Text = "Armed \u00B7 " + st.ThermalLimit + "\u00B0C";
+
+            Color onCol = accent;
+            Color offCol = Palette.Dim;
+            valPower.Foreground = Palette.B(st.Enabled ? onCol : offCol);
+            valTimer.Foreground = Palette.B(st.TimerOn ? accent : offCol);
+            valFg.Foreground = Palette.B(st.BoostForeground ? accent : offCol);
+            valThermal.Foreground = Palette.B(st.ThermalThrottled ? Palette.Danger : (st.ThermalGuard ? accent : offCol));
+            dotPower.Fill = Palette.A(st.Enabled ? onCol : offCol, 0.95);
+            dotTimer.Fill = Palette.A(st.TimerOn ? accent : offCol, 0.95);
+            dotGame.Fill = Palette.A(st.GameTweaks && st.Enabled ? accent : offCol, 0.95);
+            dotFg.Fill = Palette.A(st.BoostForeground && st.Enabled ? accent : offCol, 0.95);
+            dotThermal.Fill = Palette.A(st.ThermalThrottled ? Palette.Danger : (st.ThermalGuard ? accent : offCol), 0.95);
+
+            // game / fg switch accent follows mode
+            gameSwitch.SetAccent(accent, accentDeep);
+            fgSwitch.SetAccent(accent, accentDeep);
+            masterSwitch.SetAccent(accent, accentDeep);
+
+            PaintPresetChips(st);
+            RefreshUpdateUi();
+
+            lastTurboShown = turbo;
+            firstRefresh = false;
+        }
+
+        void UpdateForegroundLabels(BoostState st)
+        {
+            Telemetry.ForegroundInfo fg = Telemetry.GetForeground();
+            string name = string.IsNullOrEmpty(fg.Name) ? "\u2014" : fg.Name;
+            fgName.Text = name;
+
+            bool boosted = st.Enabled && st.BoostForeground && !string.IsNullOrEmpty(st.BoostProcess) && fg.Name == st.BoostProcess && !string.IsNullOrEmpty(st.BoostPriority);
+            if (boosted)
+            {
+                fgChipText.Text = st.Turbo ? "BOOSTED \u00B7 HIGH" : "BOOSTED \u00B7 ABOVE NORMAL";
+                fgChipText.Foreground = Palette.B(st.Turbo ? Palette.Ember : Palette.Mint);
+                fgChip.Background = Palette.A(st.Turbo ? Palette.Ember : Palette.Mint, 0.12);
+                fgChip.BorderBrush = Palette.A(st.Turbo ? Palette.Ember : Palette.Mint, 0.4);
+                fgPriority.Text = "pid " + fg.Pid + " \u00B7 priority " + st.BoostPriority + " (raised by Optimizer)";
+            }
+            else if (st.Enabled && st.BoostForeground && !string.IsNullOrEmpty(st.BoostProcess) && fg.Name == st.BoostProcess && string.IsNullOrEmpty(st.BoostPriority))
+            {
+                fgChipText.Text = "ELEVATED APP";
+                fgChipText.Foreground = Palette.B(Palette.Muted);
+                fgChip.Background = Palette.A(Colors.White, 0.06);
+                fgChip.BorderBrush = Palette.A(Colors.White, 0.18);
+                fgPriority.Text = "pid " + fg.Pid + " \u00B7 Windows blocks priority changes for admin apps";
+            }
+            else
+            {
+                fgChipText.Text = "NOT BOOSTED";
+                fgChipText.Foreground = Palette.B(Palette.Dim);
+                fgChip.Background = Palette.A(Colors.White, 0.04);
+                fgChip.BorderBrush = Palette.A(Colors.White, 0.12);
+                fgPriority.Text = string.IsNullOrEmpty(fg.Name) ? "" : ("pid " + fg.Pid + (string.IsNullOrEmpty(fg.PriorityName) ? "" : " \u00B7 priority " + fg.PriorityName));
+            }
+        }
+
+        void ApplyBarWidths(Color accentDeep, bool turbo)
+        {
+            Color a = turbo ? Palette.Ember : Palette.Mint;
+            cpuFill.Background = Palette.HGrad(a, accentDeep);
+            memFill.Background = Palette.HGrad(a, accentDeep);
+            Color hot = tempFrac >= 0.88 ? Palette.Danger : (tempFrac >= 0.75 ? Palette.Amber : a);
+            tempFill.Background = Palette.HGrad(hot, accentDeep);
+            SetFill(cpuTrack, cpuFill, cpuPct / 100.0);
+            SetFill(memTrack, memFill, memPct / 100.0);
+            SetFill(tempTrack, tempFill, tempFrac);
+        }
+
+        static void SetFill(Border track, Border fill, double frac)
+        {
+            double w = track.ActualWidth;
+            if (w <= 0) w = 100;
+            double target = Math.Round(w * Math.Max(0, Math.Min(1, frac)));
+            if (Math.Abs(fill.Width - target) > 0.5)
+            {
+                DoubleAnimation da = new DoubleAnimation(target, TimeSpan.FromMilliseconds(350));
+                da.EasingFunction = new CubicEase() { EasingMode = EasingMode.EaseOut };
+                fill.BeginAnimation(FrameworkElement.WidthProperty, da);
+            }
+        }
+
+        static void AnimateOpacity(UIElement el, double to, int ms)
+        {
+            DoubleAnimation da = new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms));
+            el.BeginAnimation(OpacityProperty, da);
+        }
+    }
+}

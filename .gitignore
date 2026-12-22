@@ -1,0 +1,6 @@
+Optimizer.exe
+Optimizer.exe.sha256
+*.part
+bin/
+obj/
+

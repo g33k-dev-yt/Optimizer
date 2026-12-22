@@ -428,6 +428,7 @@ namespace Optimizer
                 try { if (File.Exists(profFile)) File.Delete(profFile); } catch { }
                 Check("profile name cleaning",
                     AppProfileStore.CleanProcess(" \"C:\\Games\\CS2.EXE\" ") == "CS2" &&
+                    AppProfileStore.CleanProcess("C:\\Program Files\\OBS Studio\\bin\\64bit\\obs64.exe") == "obs64" &&
                     AppProfileStore.CleanProcess("chrome.exe") == "chrome" &&
                     AppProfileStore.CleanProcess("Counter-Strike 2.exe") == "Counter-Strike 2" &&
                     AppProfileStore.CleanProcess("   ") == "" &&

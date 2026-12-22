@@ -569,31 +569,11 @@ namespace Optimizer
             closeBtn.Margin = new Thickness(6, 0, 0, 0);
             wins.Children.Add(closeBtn);
 
-            // Drag the window only when the press starts on empty title-bar space, never on the buttons or the update pill.
-            bar.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
-            {
-                if (e.ButtonState != MouseButtonState.Pressed) return;
-                DependencyObject src = e.OriginalSource as DependencyObject;
-                if (IsInside(src, wins) || IsInside(src, updatePill)) return;
-                try { DragMove(); } catch { }
-            };
+            // Drag the window only when the press starts on empty title-bar space. Buttons, the update pill
+            // and the clickable version label are skipped inside WireDrag, so their clicks are never swallowed.
+            Ui.WireDrag(this, bar);
 
             return bar;
-        }
-
-        static bool IsInside(DependencyObject node, DependencyObject ancestor)
-        {
-            try
-            {
-                while (node != null)
-                {
-                    if (ReferenceEquals(node, ancestor)) return true;
-                    if (node is Visual || node is System.Windows.Media.Media3D.Visual3D) node = VisualTreeHelper.GetParent(node);
-                    else node = LogicalTreeHelper.GetParent(node);
-                }
-            }
-            catch { }
-            return false;
         }
 
         static Border TitleButton(string glyph, string tip, bool danger, Action onClick)

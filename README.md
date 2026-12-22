@@ -67,9 +67,12 @@ Profiles let Optimizer follow what you are doing: pick an app and a preset, and 
 front Optimizer applies the preset; when you switch to something else, your previous setup comes back.
 
 - Click **App profiles** at the end of the preset bar to open the manager.
-- Type or pick a running app (the **Running apps ▾** button lists the exes currently open), choose a
-  preset chip, and press **Add profile**. The exe name is stored without `.exe` (`cs2`, `obs64`),
-  case-insensitively.
+- Pick the app: **Running apps ▾** opens the list of apps that are open right now (name, window title
+  and memory); click a row to select it. For an app that is not running, **Browse…** opens the standard
+  File Explorer dialog and you choose its `.exe` (a `.lnk` shortcut works too). Then choose a preset
+  chip and press **Add profile**. The exe name is stored without `.exe` (`cs2`, `obs64`),
+  case-insensitively. Rules are saved the moment you add or remove one, so **Done** only closes the
+  dialog.
 - A profile only acts while boosting is on and the crash guard is not active. While a profile is in
   charge the status chip under the mode switch reads **PROFILE · GAMING** (and a notice names the app).
 - Manual changes you make while a profile is active are remembered as your new "normal" setup, so
@@ -118,19 +121,19 @@ only reacts to sustained, extreme readings.
 ## Auto-update
 
 Optimizer keeps itself current. A few seconds after launch (and then every 6 hours) it asks GitHub
-Releases for the latest version, compares it with the version built into the exe (`v1.4.0` next to
+Releases for the latest version, compares it with the version built into the exe (`v1.4.1` next to
 the logo), and if a newer one exists it downloads `Optimizer.exe` into
 `%APPDATA%\Optimizer\update\` in the background.
 
-- The title-bar pill shows progress: **DOWNLOADING v1.4.0 · 42%** → **UPDATE v1.4.0 READY** with a
+- The title-bar pill shows progress: **DOWNLOADING v1.4.1 · 42%** → **UPDATE v1.4.1 READY** with a
   **Restart & update** button. Clicking it restarts Optimizer on the new version right away.
 - You can ignore it: a downloaded update is installed **silently when you exit** (via ✕ or the tray
   menu) and the new version is used the next time Optimizer starts. A tray notification appears once
-  when an update becomes ready, and the tray tooltip shows `· update 1.4.0 ready`.
+  when an update becomes ready, and the tray tooltip shows `· update 1.4.1 ready`.
 - Every download is verified before it is accepted: SHA-256 checksum against the release's
   `Optimizer.exe.sha256` asset (when present), the exe must report product name `Optimizer` and a
   file version at least as new as the release tag. Anything else is discarded and never run.
-- Click the version label (`v1.4.0`) or tray menu → **Check for updates** to check manually; the
+- Click the version label (`v1.4.1`) or tray menu → **Check for updates** to check manually; the
   pill briefly shows **UP TO DATE** or **UPDATE CHECK FAILED** (network down, no release published
   yet), and hovering the pill repeats the status message.
 - Switch **Auto-update** off in the footer to stop automatic checks entirely: an in-flight download
@@ -149,7 +152,7 @@ the logo), and if a newer one exists it downloads `Optimizer.exe` into
 One command does everything (bump, build, checksum, commit, tag, push, GitHub release):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\release.ps1 -Version 1.4.0 -Notes "What's new in 1.4.0"
+powershell -ExecutionPolicy Bypass -File .\tools\release.ps1 -Version 1.4.1 -Notes "What's new in 1.4.1"
 ```
 
 It needs `gh` logged in (`gh auth status`), `git`, and push access to `g33k-dev-yt/Optimizer`.
@@ -159,12 +162,12 @@ Check for updates), download it, and install it on next exit or via **Restart & 
 Manual equivalent:
 
 1. Bump the version in `src\AssemblyInfo.cs` (`AssemblyVersion` / `AssemblyFileVersion` /
-   `AssemblyInformationalVersion`, e.g. `1.4.0`).
+   `AssemblyInformationalVersion`, e.g. `1.4.1`).
 2. Build: `powershell -ExecutionPolicy Bypass -File .\build.ps1` → `Optimizer.exe`.
 3. Create the checksum file: `(Get-FileHash .\Optimizer.exe -Algorithm SHA256).Hash.ToLower() + "  Optimizer.exe" | Set-Content Optimizer.exe.sha256 -NoNewline -Encoding ascii`.
-4. Publish a GitHub release on `g33k-dev-yt/Optimizer` with tag `v1.4.0` and upload **both**
-   `Optimizer.exe` and `Optimizer.exe.sha256` as release assets (e.g. `gh release create v1.4.0
-   .\Optimizer.exe .\Optimizer.exe.sha256 --repo g33k-dev-yt/Optimizer --title "Optimizer 1.4.0"`).
+4. Publish a GitHub release on `g33k-dev-yt/Optimizer` with tag `v1.4.1` and upload **both**
+   `Optimizer.exe` and `Optimizer.exe.sha256` as release assets (e.g. `gh release create v1.4.1
+   .\Optimizer.exe .\Optimizer.exe.sha256 --repo g33k-dev-yt/Optimizer --title "Optimizer 1.4.1"`).
 
 The feed is `https://api.github.com/repos/g33k-dev-yt/Optimizer/releases/latest`; the updater looks
 for assets literally named `Optimizer.exe` and `Optimizer.exe.sha256`. Set the environment variable
@@ -237,7 +240,8 @@ local loopback feed: version parsing/comparison, release JSON parsing, up-to-dat
 newer-version paths, checksum mismatch rejection, older-package rejection, staged-package restore
 rules, discard, cancel, and the `--apply-update` helper swapping a target exe.
 
-Section 13 covers the 1.4.0 features: app-profile name cleaning, save/load/resolve round-trip,
+Section 13 covers the 1.4.x features: app-profile name cleaning (bare names, `.exe`, quoted and
+unquoted full paths), save/load/resolve round-trip,
 applying a profile on a simulated foreground switch, switching directly between two profiles,
 switch-away restoring the base setup, manual changes becoming the new base, dormant rules for
 deleted presets and removing the active rule; and the crash guard: arming, ignoring single spikes and
@@ -268,7 +272,7 @@ Optimizer\
   tools\make-icon.ps1   icon generator (System.Drawing)
   tools\release.ps1     one-command release: bump version, build, checksum, tag, push, gh release
   src\
-    AssemblyInfo.cs     product name + version (1.4.0) used by the updater
+    AssemblyInfo.cs     product name + version (1.4.1) used by the updater
     Native.cs           P/Invoke (process priority, timer, CPU/memory sampling)
     Settings.cs         settings.ini + snapshot of original system values
     Presets.cs          Preset model, built-in presets, custom preset store (presets.ini)

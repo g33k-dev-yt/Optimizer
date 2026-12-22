@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -157,6 +158,52 @@ namespace Optimizer
             g.GradientStops.Add(new GradientStop(right, 1));
             g.Freeze();
             return g;
+        }
+
+        /// <summary>True when node is ancestor itself or lies inside ancestor's visual/logical tree.</summary>
+        public static bool IsInside(DependencyObject node, DependencyObject ancestor)
+        {
+            try
+            {
+                while (node != null)
+                {
+                    if (ReferenceEquals(node, ancestor)) return true;
+                    if (node is Visual || node is System.Windows.Media.Media3D.Visual3D) node = VisualTreeHelper.GetParent(node);
+                    else node = LogicalTreeHelper.GetParent(node);
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>
+        /// Lets the user drag a borderless window by its handle, but only when the press lands on empty
+        /// surface. Presses that start on anything clickable (hand cursor, button, text box) are left
+        /// alone: DragMove captures the mouse for its modal loop and swallows the matching release, which
+        /// silently kills clicks on close crosses, links and chips sitting inside the drag area.
+        /// </summary>
+        public static void WireDrag(Window window, UIElement handle)
+        {
+            if (window == null || handle == null) return;
+            handle.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                if (e.ButtonState != MouseButtonState.Pressed) return;
+                DependencyObject node = e.OriginalSource as DependencyObject;
+                while (node != null)
+                {
+                    if (node is TextBoxBase || node is ButtonBase) return;
+                    FrameworkElement nfe = node as FrameworkElement;
+                    if (nfe != null && nfe.Cursor == Cursors.Hand) return;
+                    if (ReferenceEquals(node, handle)) break;
+                    try
+                    {
+                        if (node is Visual || node is System.Windows.Media.Media3D.Visual3D) node = VisualTreeHelper.GetParent(node);
+                        else node = LogicalTreeHelper.GetParent(node);
+                    }
+                    catch { break; }
+                }
+                try { window.DragMove(); } catch { }
+            };
         }
     }
 

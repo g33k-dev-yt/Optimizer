@@ -1,17 +1,21 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using Microsoft.Win32;
 
 namespace Optimizer
 {
     /// <summary>
-    /// Modal glass dialog for per-app profiles: pick an exe and the preset it should switch to.
-    /// Every add/remove is saved straight away (profiles.ini), so closing the dialog keeps the changes.
+    /// Modal glass dialog for per-app profiles. The app is chosen either from the list of running apps
+    /// or with the standard file picker (Browse...) for something that is not running yet. Every add/remove
+    /// is saved straight away (profiles.ini), so closing the dialog keeps the changes.
     /// </summary>
     public sealed class ProfilesDialog : Window
     {
@@ -19,14 +23,21 @@ namespace Optimizer
         readonly List<Preset> presets = new List<Preset>();
         List<AppProfile> rules;
 
-        TextBox appBox;
-        Border appWrap;
+        Border appDisplay;
+        TextBlock appNameText, appInfoText;
+        GlassButton runningBtn, addBtn;
+        Border runningPanel;
+        ScrollViewer runningScroll;
+        StackPanel runningList;
         TextBlock errorText;
         TextBlock countText, emptyText;
         StackPanel ruleList;
         WrapPanel presetWrap;
         readonly Dictionary<string, PresetChipView> chips = new Dictionary<string, PresetChipView>(StringComparer.OrdinalIgnoreCase);
+
         string selectedPreset = "";
+        string selectedApp = "";        // normalised process name (without .exe)
+        string selectedAppInfo = "";    // where the app came from: "Running now" / full exe path
 
         public ProfilesDialog(BoostEngine engine)
         {
@@ -36,7 +47,7 @@ namespace Optimizer
             presets.AddRange(PresetStore.LoadCustom());
 
             Title = "App profiles";
-            Width = 580;
+            Width = 600;
             SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -52,6 +63,7 @@ namespace Optimizer
             BuildUi();
             RebuildRules();
             PaintChips();
+            PaintAppSelection();
 
             PreviewKeyDown += delegate(object s, KeyEventArgs e)
             {
@@ -91,10 +103,7 @@ namespace Optimizer
             header.Background = Brushes.Transparent;
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            header.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
-            {
-                if (e.ButtonState == MouseButtonState.Pressed) { try { DragMove(); } catch { } }
-            };
+            Ui.WireDrag(this, header); // the close cross sits in here; WireDrag leaves its clicks alone
             sp.Children.Add(header);
 
             StackPanel titles = new StackPanel();
@@ -114,6 +123,7 @@ namespace Optimizer
             TextBlock closeGlyph = Ui.Txt("\u2715", 11, Palette.Ink, FontWeights.Normal, Palette.Sans);
             closeGlyph.HorizontalAlignment = HorizontalAlignment.Center;
             closeGlyph.VerticalAlignment = VerticalAlignment.Center;
+            closeGlyph.IsHitTestVisible = false;
             close.Child = closeGlyph;
             close.MouseEnter += delegate { close.Background = Palette.A(Colors.White, 0.14); };
             close.MouseLeave += delegate { close.Background = Palette.A(Colors.White, 0.05); };
@@ -143,76 +153,89 @@ namespace Optimizer
             ScrollViewer listScroll = new ScrollViewer();
             listScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             listScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
-            listScroll.MaxHeight = 196;
+            listScroll.MaxHeight = 176;
             listWrap.Child = listScroll;
 
             StackPanel listStack = new StackPanel();
             listScroll.Content = listStack;
 
-            emptyText = Ui.Wrap(Ui.Txt("No app profiles yet. Add one below \u2014 for example cs2 \u2192 Gaming.", 12, Palette.Muted, FontWeights.Normal, Palette.Sans));
+            emptyText = Ui.Wrap(Ui.Txt("No app profiles yet. Pick an app below \u2014 for example cs2 \u2192 Gaming.", 12, Palette.Muted, FontWeights.Normal, Palette.Sans));
             emptyText.Margin = new Thickness(6, 8, 6, 8);
             listStack.Children.Add(emptyText);
 
             ruleList = new StackPanel();
             listStack.Children.Add(ruleList);
 
-            // ---- add form
-            sp.Children.Add(Eyebrow("ADD A PROFILE", 18, 7));
+            // ---- add form: 1. the app
+            sp.Children.Add(Eyebrow("ADD A PROFILE \u00B7 STEP 1 \u00B7 PICK THE APP", 18, 7));
 
             Grid appRow = new Grid();
             appRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             appRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            appRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             sp.Children.Add(appRow);
 
-            appWrap = new Border();
-            appWrap.Height = 42;
-            appWrap.CornerRadius = new CornerRadius(12);
-            appWrap.Background = Palette.A(Color.FromRgb(0, 0, 0), 0.28);
-            appWrap.BorderThickness = new Thickness(1);
-            appWrap.BorderBrush = Palette.A(Colors.White, 0.18);
-            appRow.Children.Add(appWrap);
+            appDisplay = new Border();
+            appDisplay.Height = 46;
+            appDisplay.CornerRadius = new CornerRadius(12);
+            appDisplay.Background = Palette.A(Color.FromRgb(0, 0, 0), 0.28);
+            appDisplay.BorderThickness = new Thickness(1);
+            appDisplay.BorderBrush = Palette.A(Colors.White, 0.18);
+            appDisplay.Padding = new Thickness(12, 0, 12, 0);
+            appRow.Children.Add(appDisplay);
 
-            appBox = new TextBox();
-            appBox.Background = Brushes.Transparent;
-            appBox.BorderThickness = new Thickness(0);
-            appBox.Foreground = Palette.B(Palette.Ink);
-            appBox.CaretBrush = Palette.B(Palette.Mint);
-            appBox.SelectionBrush = Palette.A(Palette.Mint, 0.45);
-            appBox.FontFamily = Palette.Mono;
-            appBox.FontSize = 13;
-            appBox.FontWeight = FontWeights.SemiBold;
-            appBox.Padding = new Thickness(12, 10, 12, 0);
-            appBox.MaxLength = AppProfileStore.MaxProcessLength + 8;
-            appBox.VerticalContentAlignment = VerticalAlignment.Center;
-            appBox.FocusVisualStyle = null;
-            appBox.TextChanged += delegate { SetError(""); };
-            appBox.GotFocus += delegate { appWrap.BorderBrush = Palette.A(Palette.Mint, 0.85); };
-            appBox.LostFocus += delegate { appWrap.BorderBrush = Palette.A(Colors.White, 0.18); };
-            appBox.KeyDown += delegate(object s, KeyEventArgs e)
-            {
-                if (e.Key == Key.Enter) { e.Handled = true; AddRule(); }
-            };
-            appWrap.Child = appBox;
+            StackPanel appStack = new StackPanel();
+            appStack.VerticalAlignment = VerticalAlignment.Center;
+            appDisplay.Child = appStack;
+            appNameText = Ui.Mono("No app selected", 13, Palette.Muted, FontWeights.SemiBold);
+            appStack.Children.Add(appNameText);
+            appInfoText = Ui.Txt("Pick one of the running apps or browse for a .exe", 10.5, Palette.Dim, FontWeights.Normal, Palette.Sans);
+            appInfoText.Margin = new Thickness(0, 2, 0, 0);
+            appInfoText.TextTrimming = TextTrimming.CharacterEllipsis;
+            appStack.Children.Add(appInfoText);
 
-            GlassButton pick = new GlassButton("Running apps \u25BE", false, Palette.Mint, 42);
-            pick.CornerRadius = new CornerRadius(12);
-            pick.Margin = new Thickness(8, 0, 0, 0);
-            pick.Padding = new Thickness(12, 0, 12, 0);
-            ToolTipService.SetToolTip(pick, "Pick an app that is open right now");
-            pick.Clicked += delegate { BuildRunningChips(); };
-            appRow.Children.Add(pick);
-            Grid.SetColumn(pick, 1);
+            runningBtn = new GlassButton("Running apps \u25BE", false, Palette.Mint, 46);
+            runningBtn.CornerRadius = new CornerRadius(12);
+            runningBtn.Margin = new Thickness(8, 0, 0, 0);
+            runningBtn.Padding = new Thickness(12, 0, 12, 0);
+            ToolTipService.SetToolTip(runningBtn, "Show the apps that are open right now and pick one");
+            runningBtn.Clicked += delegate { ToggleRunningApps(); };
+            appRow.Children.Add(runningBtn);
+            Grid.SetColumn(runningBtn, 1);
 
-            // preset chooser
-            StackPanel presetStack = new StackPanel();
-            presetStack.Margin = new Thickness(0, 12, 0, 0);
-            sp.Children.Add(presetStack);
-            TextBlock pl = Ui.Mono("SWITCH TO PRESET", 9.5, Palette.Dim, FontWeights.Bold);
-            pl.Margin = new Thickness(2, 0, 0, 6);
-            presetStack.Children.Add(pl);
+            GlassButton browseBtn = new GlassButton("Browse\u2026", false, Palette.Mint, 46);
+            browseBtn.CornerRadius = new CornerRadius(12);
+            browseBtn.Margin = new Thickness(8, 0, 0, 0);
+            browseBtn.Padding = new Thickness(12, 0, 12, 0);
+            ToolTipService.SetToolTip(browseBtn, "Pick an app that is not running from Explorer (any .exe or shortcut)");
+            browseBtn.Clicked += delegate { BrowseForApp(); };
+            appRow.Children.Add(browseBtn);
+            Grid.SetColumn(browseBtn, 2);
+
+            // collapsible list of running apps
+            runningPanel = new Border();
+            runningPanel.CornerRadius = new CornerRadius(12);
+            runningPanel.Background = Palette.A(Color.FromRgb(0, 0, 0), 0.24);
+            runningPanel.BorderThickness = new Thickness(1);
+            runningPanel.BorderBrush = Palette.A(Palette.Mint, 0.28);
+            runningPanel.Padding = new Thickness(6, 6, 6, 6);
+            runningPanel.Margin = new Thickness(0, 8, 0, 0);
+            runningPanel.Visibility = Visibility.Collapsed;
+            sp.Children.Add(runningPanel);
+
+            runningScroll = new ScrollViewer();
+            runningScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            runningScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            runningScroll.MaxHeight = 164;
+            runningPanel.Child = runningScroll;
+            runningList = new StackPanel();
+            runningScroll.Content = runningList;
+
+            // ---- 2. the preset
+            sp.Children.Add(Eyebrow("STEP 2 \u00B7 SWITCH TO PRESET", 14, 7));
 
             presetWrap = new WrapPanel();
-            presetStack.Children.Add(presetWrap);
+            sp.Children.Add(presetWrap);
             for (int i = 0; i < presets.Count; i++)
             {
                 Preset p = presets[i];
@@ -228,19 +251,14 @@ namespace Optimizer
                 presetWrap.Children.Add(chip);
             }
 
-            runningWrap = new WrapPanel();
-            runningWrap.Visibility = Visibility.Collapsed;
-            runningWrap.Margin = new Thickness(0, 2, 0, 0);
-            presetStack.Children.Add(runningWrap);
-
             errorText = Ui.Wrap(Ui.Txt(" ", 11, Palette.Danger, FontWeights.Normal, Palette.Sans));
-            errorText.Margin = new Thickness(2, 8, 0, 0);
+            errorText.Margin = new Thickness(2, 6, 0, 0);
             errorText.MinHeight = 16;
             sp.Children.Add(errorText);
 
             // ---- footer
             Grid footer = new Grid();
-            footer.Margin = new Thickness(0, 10, 0, 0);
+            footer.Margin = new Thickness(0, 8, 0, 0);
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             sp.Children.Add(footer);
@@ -250,15 +268,26 @@ namespace Optimizer
             hint.Margin = new Thickness(0, 0, 10, 0);
             footer.Children.Add(hint);
 
-            GlassButton done = new GlassButton("Done", true, Palette.Mint, 38);
-            done.Width = 108;
+            StackPanel actions = new StackPanel();
+            actions.Orientation = Orientation.Horizontal;
+            actions.VerticalAlignment = VerticalAlignment.Center;
+            footer.Children.Add(actions);
+            Grid.SetColumn(actions, 1);
+
+            GlassButton done = new GlassButton("Done", false, Palette.Mint, 38);
+            done.Width = 92;
             done.CornerRadius = new CornerRadius(12);
             done.Clicked += delegate { Close(); };
-            footer.Children.Add(done);
-            Grid.SetColumn(done, 1);
-        }
+            actions.Children.Add(done);
 
-        WrapPanel runningWrap;
+            addBtn = new GlassButton("Add profile", true, Palette.Mint, 38);
+            addBtn.MinWidth = 132;
+            addBtn.CornerRadius = new CornerRadius(12);
+            addBtn.Margin = new Thickness(10, 0, 0, 0);
+            ToolTipService.SetToolTip(addBtn, "Save this app \u2192 preset rule");
+            addBtn.Clicked += delegate { AddRule(); };
+            actions.Children.Add(addBtn);
+        }
 
         static TextBlock Eyebrow(string text, double top, double bottom)
         {
@@ -284,13 +313,265 @@ namespace Optimizer
             }
         }
 
-        void AddRule()
+        void PaintAppSelection()
         {
-            string proc = AppProfileStore.CleanProcess(appBox.Text);
+            bool has = selectedApp.Length > 0;
+            appNameText.Text = has ? AppProfileStore.Display(selectedApp) : "No app selected";
+            appNameText.Foreground = Palette.B(has ? Palette.Ink : Palette.Muted);
+            if (has)
+            {
+                appInfoText.Text = string.IsNullOrEmpty(selectedAppInfo) ? "Selected" : selectedAppInfo;
+                appInfoText.Foreground = Palette.B(Palette.Mint);
+                appDisplay.BorderBrush = Palette.A(Palette.Mint, 0.55);
+            }
+            else
+            {
+                appInfoText.Text = "Pick one of the running apps or browse for a .exe";
+                appInfoText.Foreground = Palette.B(Palette.Dim);
+                appDisplay.BorderBrush = Palette.A(Colors.White, 0.18);
+            }
+        }
+
+        void SelectApp(string rawProcess, string info)
+        {
+            selectedApp = AppProfileStore.CleanProcess(rawProcess);
+            selectedAppInfo = info ?? "";
+            SetError("");
+            PaintAppSelection();
+        }
+
+        // ---------------------------------------------------------------- running apps
+
+        void ToggleRunningApps()
+        {
+            if (runningPanel.Visibility == Visibility.Visible)
+            {
+                HideRunningApps();
+                return;
+            }
+            FillRunningApps();
+            if (runningList.Children.Count == 0)
+            {
+                HideRunningApps();
+                SetError("No other app with a window is open right now \u2014 use Browse\u2026 to pick the .exe on disk.");
+                return;
+            }
+            runningPanel.Visibility = Visibility.Visible;
+            runningBtn.SetText("Running apps \u25B4");
+            runningScroll.ScrollToTop();
+        }
+
+        void HideRunningApps()
+        {
+            runningPanel.Visibility = Visibility.Collapsed;
+            runningBtn.SetText("Running apps \u25BE");
+        }
+
+        sealed class RunningApp
+        {
+            public string Process = "";
+            public string Title = "";
+            public long Memory = 0;
+        }
+
+        void FillRunningApps()
+        {
+            runningList.Children.Clear();
+            List<RunningApp> apps = RunningApps();
+            for (int i = 0; i < apps.Count; i++)
+            {
+                RunningApp app = apps[i];
+                runningList.Children.Add(RunningAppRow(app));
+            }
+        }
+
+        Border RunningAppRow(RunningApp app)
+        {
+            Border row = new Border();
+            row.CornerRadius = new CornerRadius(9);
+            row.Padding = new Thickness(10, 6, 10, 6);
+            row.Margin = new Thickness(0, 0, 0, 2);
+            row.Background = Brushes.Transparent;
+            row.Cursor = Cursors.Hand;
+
+            Grid g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Child = g;
+
+            StackPanel info = new StackPanel();
+            g.Children.Add(info);
+            TextBlock name = Ui.Mono(AppProfileStore.Display(app.Process), 12.5, Palette.Ink, FontWeights.SemiBold);
+            info.Children.Add(name);
+            TextBlock title = Ui.Txt(app.Title, 10.5, Palette.Muted, FontWeights.Normal, Palette.Sans);
+            title.Margin = new Thickness(0, 2, 0, 0);
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            title.MaxWidth = 420;
+            info.Children.Add(title);
+
+            string size = app.Memory >= 1073741824L
+                ? (app.Memory / 1073741824.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " GB"
+                : (app.Memory / 1048576L).ToString() + " MB";
+            TextBlock mem = Ui.Mono(size, 10, Palette.Dim, FontWeights.Normal);
+            mem.VerticalAlignment = VerticalAlignment.Center;
+            mem.Margin = new Thickness(10, 0, 0, 0);
+            g.Children.Add(mem);
+            Grid.SetColumn(mem, 1);
+
+            bool already = HasRule(app.Process);
+            if (already)
+            {
+                name.Foreground = Palette.B(Palette.Muted);
+                mem.Text = "already added";
+                mem.Foreground = Palette.B(Palette.Dim);
+            }
+
+            row.MouseEnter += delegate { row.Background = Palette.A(Palette.Mint, 0.10); };
+            row.MouseLeave += delegate { row.Background = Brushes.Transparent; };
+            string proc = app.Process;
+            string info2 = already ? "Running now \u00B7 already has a profile" : "Running now";
+            row.MouseLeftButtonUp += delegate
+            {
+                SelectApp(proc, info2);
+                HideRunningApps();
+            };
+            return row;
+        }
+
+        bool HasRule(string process)
+        {
+            for (int i = 0; i < rules.Count; i++)
+                if (AppProfileStore.SameProcess(rules[i].Process, process)) return true;
+            return false;
+        }
+
+        static readonly string[] ShellNoise = new string[]
+        {
+            "TextInputHost", "ApplicationFrameHost", "ShellExperienceHost", "StartMenuExperienceHost",
+            "SearchHost", "SearchApp", "SearchUI", "LockApp", "Widgets", "WidgetService", "SystemSettings",
+            "PhoneExperienceHost", "MicrosoftSharePoint", "RuntimeBroker", "Taskmgr"
+        };
+
+        /// <summary>Apps that currently own a visible top-level window, biggest first, minus Optimizer and shell plumbing.</summary>
+        static List<RunningApp> RunningApps()
+        {
+            List<RunningApp> found = new List<RunningApp>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int self = Process.GetCurrentProcess().Id;
+            string selfName = "";
+            try { selfName = Process.GetCurrentProcess().ProcessName; } catch { }
+            Process[] procs = null;
+            try { procs = Process.GetProcesses(); } catch { procs = new Process[0]; }
+            for (int i = 0; i < procs.Length; i++)
+            {
+                Process p = procs[i];
+                try
+                {
+                    if (p.Id == self) continue;
+                    string title = "";
+                    try { title = p.MainWindowTitle; } catch { title = ""; }
+                    if (string.IsNullOrEmpty(title)) continue;
+                    string name = p.ProcessName;
+                    if (string.IsNullOrEmpty(name)) continue;
+                    if (string.Equals(name, "Optimizer", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (selfName.Length > 0 && string.Equals(name, selfName, StringComparison.OrdinalIgnoreCase)) continue;
+                    bool noise = false;
+                    for (int s = 0; s < ShellNoise.Length; s++)
+                        if (string.Equals(name, ShellNoise[s], StringComparison.OrdinalIgnoreCase)) { noise = true; break; }
+                    if (noise) continue;
+                    if (!seen.Add(name)) continue;
+                    RunningApp app = new RunningApp();
+                    app.Process = name;
+                    app.Title = title.Trim();
+                    try { app.Memory = p.WorkingSet64; } catch { app.Memory = 0; }
+                    found.Add(app);
+                }
+                catch { }
+                finally { try { p.Dispose(); } catch { } }
+            }
+            found.Sort(delegate(RunningApp a, RunningApp b)
+            {
+                int c = b.Memory.CompareTo(a.Memory);
+                return c != 0 ? c : string.Compare(a.Process, b.Process, StringComparison.OrdinalIgnoreCase);
+            });
+            return found;
+        }
+
+        // ---------------------------------------------------------------- browse for an exe
+
+        void BrowseForApp()
+        {
+            string picked = null;
+            try
+            {
+                OpenFileDialog dlg = new OpenFileDialog();
+                dlg.Title = "Pick the app to profile";
+                dlg.Filter = "Programs (*.exe)|*.exe|Shortcuts (*.lnk)|*.lnk";
+                dlg.CheckFileExists = true;
+                dlg.Multiselect = false;
+                dlg.RestoreDirectory = true;
+                string pf = "";
+                try { pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles); } catch { }
+                if (!string.IsNullOrEmpty(pf) && Directory.Exists(pf)) dlg.InitialDirectory = pf;
+                bool? ok = dlg.ShowDialog(this);
+                if (ok == true) picked = dlg.FileName;
+            }
+            catch (Exception ex)
+            {
+                SetError("Could not open the file picker: " + ex.Message);
+                return;
+            }
+            if (string.IsNullOrEmpty(picked)) return;
+
+            string target = ResolveShortcut(picked);
+            if (string.IsNullOrEmpty(target))
+            {
+                SetError("That shortcut could not be opened \u2014 pick the app's .exe file instead.");
+                return;
+            }
+            string proc = AppProfileStore.CleanProcess(target);
             if (proc.Length == 0)
             {
-                SetError("Enter an app name \u2014 for example cs2 or chrome.exe.");
-                appBox.Focus();
+                SetError("That file is not an app \u2014 pick a .exe or a shortcut to one.");
+                return;
+            }
+            SelectApp(proc, "Picked from disk \u00B7 " + target);
+            HideRunningApps();
+        }
+
+        /// <summary>Follows a .lnk shortcut to the exe it points at (COM, late bound; returns null when it cannot).</summary>
+        static string ResolveShortcut(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            if (!path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return path;
+            object shell = null, link = null;
+            try
+            {
+                Type t = Type.GetTypeFromProgID("WScript.Shell");
+                if (t == null) return null;
+                shell = Activator.CreateInstance(t);
+                link = t.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { path });
+                if (link == null) return null;
+                string target = link.GetType().InvokeMember("TargetPath", System.Reflection.BindingFlags.GetProperty, null, link, null) as string;
+                if (string.IsNullOrEmpty(target) || !File.Exists(target)) return null;
+                return target;
+            }
+            catch { return null; }
+            finally
+            {
+                try { if (link != null && Marshal.IsComObject(link)) Marshal.ReleaseComObject(link); } catch { }
+                try { if (shell != null && Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell); } catch { }
+            }
+        }
+
+        // ---------------------------------------------------------------- rules
+
+        void AddRule()
+        {
+            string proc = selectedApp;
+            if (proc.Length == 0)
+            {
+                SetError("Pick an app first \u2014 choose one of the running apps or use Browse\u2026 for its .exe.");
                 return;
             }
             if (AppProfileStore.SameProcess(proc, "Optimizer"))
@@ -308,7 +589,7 @@ namespace Optimizer
             }
             if (selectedPreset.Length == 0 || AppProfileStore.Resolve(selectedPreset, presets) == null)
             {
-                SetError("Pick the preset " + AppProfileStore.Display(proc) + " should switch to.");
+                SetError("Now pick the preset " + AppProfileStore.Display(proc) + " should switch to.");
                 return;
             }
             if (rules.Count >= AppProfileStore.MaxProfiles)
@@ -319,8 +600,11 @@ namespace Optimizer
             rules.Add(new AppProfile(proc, selectedPreset));
             engine.SetProfiles(rules);
             rules = engine.GetProfiles();
-            appBox.Text = "";
+            selectedApp = "";
+            selectedAppInfo = "";
+            HideRunningApps();
             SetError("");
+            PaintAppSelection();
             RebuildRules();
         }
 
@@ -389,64 +673,6 @@ namespace Optimizer
 
                 ruleList.Children.Add(row);
             }
-        }
-
-        /// <summary>Fills a row of quick-pick chips with the apps that currently have a visible window.</summary>
-        void BuildRunningChips()
-        {
-            runningWrap.Children.Clear();
-            List<string> names = RunningApps(8);
-            if (names.Count == 0)
-            {
-                runningWrap.Visibility = Visibility.Collapsed;
-                SetError("No other app with a window is open right now \u2014 type its name instead.");
-                return;
-            }
-            for (int i = 0; i < names.Count; i++)
-            {
-                string n = names[i];
-                PresetChipView chip = new PresetChipView(new Preset(n, true, "safe", true, 88, true, true));
-                chip.Margin = new Thickness(0, 0, 7, 7);
-                chip.Clicked += delegate
-                {
-                    appBox.Text = n;
-                    appBox.Focus();
-                    appBox.CaretIndex = appBox.Text.Length;
-                };
-                runningWrap.Children.Add(chip);
-            }
-            runningWrap.Visibility = Visibility.Visible;
-        }
-
-        static List<string> RunningApps(int max)
-        {
-            List<KeyValuePair<long, string>> found = new List<KeyValuePair<long, string>>();
-            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            int self = Process.GetCurrentProcess().Id;
-            Process[] procs = null;
-            try { procs = Process.GetProcesses(); } catch { procs = new Process[0]; }
-            for (int i = 0; i < procs.Length; i++)
-            {
-                Process p = procs[i];
-                try
-                {
-                    if (p.Id == self) continue;
-                    string title = "";
-                    try { title = p.MainWindowTitle; } catch { title = ""; }
-                    if (string.IsNullOrEmpty(title)) continue;
-                    string name = p.ProcessName;
-                    if (string.IsNullOrEmpty(name) || !seen.Add(name)) continue;
-                    long ws = 0;
-                    try { ws = p.WorkingSet64; } catch { }
-                    found.Add(new KeyValuePair<long, string>(ws, name));
-                }
-                catch { }
-                finally { try { p.Dispose(); } catch { } }
-            }
-            found.Sort(delegate(KeyValuePair<long, string> a, KeyValuePair<long, string> b) { return b.Key.CompareTo(a.Key); });
-            List<string> list = new List<string>();
-            for (int i = 0; i < found.Count && list.Count < max; i++) list.Add(found[i].Value);
-            return list;
         }
     }
 }

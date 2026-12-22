@@ -69,10 +69,7 @@ namespace Optimizer
             header.Background = Brushes.Transparent;
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            header.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
-            {
-                if (e.ButtonState == MouseButtonState.Pressed) { try { DragMove(); } catch { } }
-            };
+            Ui.WireDrag(this, header); // the close cross sits in here; WireDrag leaves its clicks alone
             sp.Children.Add(header);
 
             StackPanel titles = new StackPanel();

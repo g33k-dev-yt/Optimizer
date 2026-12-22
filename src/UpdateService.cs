@@ -54,7 +54,8 @@ namespace Optimizer
             try
             {
                 // GitHub only speaks TLS 1.2+; make sure older .NET defaults still work.
-                ServicePointManager.SecurityProtocol = (SecurityProtocolType)(3072 | 12288);
+                // GitHub only speaks TLS 1.2+; on older .NET Framework builds the default is still TLS 1.0.
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls;
             }
             catch { }
         }
@@ -272,13 +273,23 @@ namespace Optimizer
         {
             try
             {
-                if (!File.Exists(StagedExePath)) return;
+                if (!Directory.Exists(UpdateDir)) return;
                 string pendingVersion = ReadPendingVersion();
                 Version sv = ParseVersion(pendingVersion);
-                if (sv == null || sv <= CurrentVersion) return;
-                FileVersionInfo vi = FileVersionInfo.GetVersionInfo(StagedExePath);
-                Version fv = ParseVersion(vi == null ? null : vi.FileVersion);
-                if (fv == null || fv <= CurrentVersion) return;
+                bool newer = sv != null && sv > CurrentVersion && File.Exists(StagedExePath);
+                Version fv = null;
+                if (newer)
+                {
+                    FileVersionInfo vi = FileVersionInfo.GetVersionInfo(StagedExePath);
+                    fv = ParseVersion(vi == null ? null : vi.FileVersion);
+                    if (fv == null || fv <= CurrentVersion || !string.Equals(vi.ProductName, "Optimizer", StringComparison.OrdinalIgnoreCase)) newer = false;
+                }
+                if (!newer)
+                {
+                    // nothing valid waiting: clean up leftovers from an installed or discarded update
+                    DiscardStaged();
+                    return;
+                }
                 lock (gate)
                 {
                     status.Phase = UpdatePhase.Ready;
@@ -301,6 +312,23 @@ namespace Optimizer
         }
 
         /// <summary>
+        /// User switched auto-update off: abort an in-flight check/download, drop a downloaded update
+        /// and hide the update pill. Manual checks (clicking the version label) still work.
+        /// </summary>
+        public static void Abandon()
+        {
+            cancelRequested = true;
+            DiscardStaged();
+            lock (gate)
+            {
+                status.Phase = UpdatePhase.Idle;
+                status.Message = "";
+                status.Progress = 0;
+            }
+            RaiseChanged();
+        }
+
+        /// <summary>
         /// Starts the staged (new) Optimizer.exe in helper mode: it waits for this process to exit,
         /// swaps the exe in place and, when relaunch is true, starts the new version.
         /// </summary>
@@ -316,8 +344,18 @@ namespace Optimizer
                 string args = "--apply-update " + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture)
                     + " \"" + target + "\"" + (relaunch ? " --relaunch" : "");
                 ProcessStartInfo psi = new ProcessStartInfo(staged, args);
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
+                // The staged build also requires admin rights. From an elevated Optimizer the helper simply
+                // inherits the token (no prompt); from a non-elevated older build let the shell raise the
+                // UAC prompt so the elevated helper can still start.
+                if (Telemetry.IsAdmin())
+                {
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                }
+                else
+                {
+                    psi.UseShellExecute = true;
+                }
                 psi.WorkingDirectory = Path.GetDirectoryName(staged);
                 Process p = Process.Start(psi);
                 return p != null;
@@ -336,6 +374,7 @@ namespace Optimizer
             cancelRequested = false;
             try
             {
+                Diag.Log("update check " + ActiveFeedUrl);
                 string tag, exeUrl, shaUrl;
                 string json = HttpGetText(ActiveFeedUrl);
                 if (cancelRequested) { CancelFinish(); return; }
@@ -355,6 +394,7 @@ namespace Optimizer
 
                 if (remote <= CurrentVersion)
                 {
+                    Diag.Log("update up-to-date (latest " + remoteText + ")");
                     Set(UpdatePhase.UpToDate, "You're on the latest version (v" + CurrentVersionText + ").", 100, manual);
                     RaiseChanged();
                     return;
@@ -453,6 +493,7 @@ namespace Optimizer
 
         static void Fail(bool manual, string message)
         {
+            Diag.Log("update fail (" + (manual ? "manual" : "auto") + "): " + message);
             lock (gate)
             {
                 if (status.Phase == UpdatePhase.Ready) return; // never lose a ready update

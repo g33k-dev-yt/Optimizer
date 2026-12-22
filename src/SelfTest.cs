@@ -179,6 +179,19 @@ namespace Optimizer
                 Settings defs = new Settings();
                 Check("auto-update is on by default", defs.AutoUpdate, "");
 
+                // autostart: Task Scheduler logon task with the highest run level (only creatable elevated)
+                if (Telemetry.IsAdmin())
+                {
+                    string testTask = "OptimizerSelftest" + Process.GetCurrentProcess().Id;
+                    string selfExe = Process.GetCurrentProcess().MainModule.FileName;
+                    bool made = Program.RunSchtasks("/Create /TN \"" + testTask + "\" /TR \"\\\"" + selfExe + "\\\" --autostart\" /SC ONLOGON /RL HIGHEST /F");
+                    bool seen = made && Program.RunSchtasks("/Query /TN \"" + testTask + "\"");
+                    Program.RunSchtasks("/Delete /TN \"" + testTask + "\" /F");
+                    bool gone = !Program.RunSchtasks("/Query /TN \"" + testTask + "\"");
+                    Check("autostart logon task can be created and removed", made && seen && gone, "made=" + made + " seen=" + seen + " gone=" + gone);
+                }
+                else log.AppendLine("[SKIP] autostart logon task (needs an elevated run)");
+
                 // corrupt settings file must not crash
                 File.WriteAllText(tmp, "garbage\nMode=weird\nThermalLimit=999\nEnabled=maybe\n");
                 Settings c = Settings.Load();
@@ -385,6 +398,16 @@ namespace Optimizer
                         Check("apply-update helper swaps the exe", hrc == 0 && sameBytes && !File.Exists(fakeTarget + ".update"), "rc=" + hrc);
                         int hrc2 = Program.ApplyUpdateHelper(999999, fakeTarget, false);
                         Check("apply-update helper can replace an existing target again", hrc2 == 0, "rc=" + hrc2);
+
+                        // (g2) housekeeping: a staged package that is not newer is removed on startup; Abandon wipes everything
+                        Directory.CreateDirectory(updateDir);
+                        File.Copy(exePath, stagedPath, true);
+                        File.WriteAllText(UpdateService.PendingPath, "Version=" + newerText + "\n");
+                        UpdateService.RestoreStaged();
+                        Check("stale staged package is cleaned on startup", !File.Exists(stagedPath) && !File.Exists(UpdateService.PendingPath), "");
+                        File.WriteAllText(stagedPath, "x");
+                        UpdateService.Abandon();
+                        Check("abandon removes staged files and resets", !File.Exists(stagedPath) && !File.Exists(UpdateService.PendingPath) && UpdateService.Snapshot().Phase == UpdatePhase.Idle, "");
 
                         // (h) cancel resets transient states
                         Environment.SetEnvironmentVariable(UpdateService.FeedUrlEnv, baseUrl + "same.json");

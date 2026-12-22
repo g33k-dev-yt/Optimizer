@@ -21,6 +21,7 @@ namespace Optimizer
     {
         public const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
         public const string RunValueName = "Optimizer";
+        public const string AutostartTaskName = "Optimizer";
         const string MutexName = "Local\\OptimizerBoostSingleton";
         const string ShowEventName = "Local\\OptimizerBoostShow";
 
@@ -188,19 +189,72 @@ namespace Optimizer
 
         // ---------------------------------------------------------------- autostart
 
-        public static void ApplyAutostartSetting(bool on)
+        public static bool RunSchtasks(string args)
         {
             try
             {
-                string exe = Process.GetCurrentProcess().MainModule.FileName;
-                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKeyPath))
+                ProcessStartInfo psi = new ProcessStartInfo("schtasks.exe", args);
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                using (Process p = Process.Start(psi))
                 {
-                    if (k == null) return;
-                    if (on) k.SetValue(RunValueName, "\"" + exe + "\" --autostart");
-                    else k.DeleteValue(RunValueName, false);
+                    try { p.StandardOutput.ReadToEnd(); } catch { }
+                    try { p.StandardError.ReadToEnd(); } catch { }
+                    p.WaitForExit(15000);
+                    bool ok = p.HasExited && p.ExitCode == 0;
+                    if (!ok) Diag.Log("schtasks failed: " + args);
+                    return ok;
+                }
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("schtasks error: " + ex.Message);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Optimizer requires administrator rights, so a classic Run-key entry would raise a UAC prompt
+        /// at every logon. Autostart is a Task Scheduler logon task with the highest run level instead:
+        /// it starts elevated without any prompt. The Run-key value from older builds is removed.
+        /// </summary>
+        public static void ApplyAutostartSetting(bool on)
+        {
+            string exe = "";
+            try { exe = Process.GetCurrentProcess().MainModule.FileName; } catch { }
+
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKeyPath, true))
+                {
+                    if (k != null) k.DeleteValue(RunValueName, false);
                 }
             }
             catch { }
+
+            if (string.IsNullOrEmpty(exe)) return;
+
+            if (on)
+            {
+                string tr = "\\\"" + exe + "\\\" --autostart";
+                if (RunSchtasks("/Create /TN \"" + AutostartTaskName + "\" /TR \"" + tr + "\" /SC ONLOGON /RL HIGHEST /F")) return;
+                // fallback when Task Scheduler is unavailable: classic Run key (UAC prompt at logon)
+                try
+                {
+                    using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKeyPath))
+                    {
+                        if (k != null) k.SetValue(RunValueName, "\"" + exe + "\" --autostart");
+                    }
+                }
+                catch { }
+            }
+            else
+            {
+                RunSchtasks("/Delete /TN \"" + AutostartTaskName + "\" /F");
+            }
         }
 
         // ---------------------------------------------------------------- tray
@@ -238,6 +292,20 @@ namespace Optimizer
             menu.Items.Add(restore);
 
             menu.Items.Add(new WinForms.ToolStripSeparator());
+            WinForms.ToolStripMenuItem checkUpdates = new WinForms.ToolStripMenuItem("Check for updates");
+            checkUpdates.Click += delegate
+            {
+                OnUi(delegate
+                {
+                    window.ShowFromTray();
+                    UpdateStatus us = UpdateService.Snapshot();
+                    if (us.Phase != UpdatePhase.Ready && us.Phase != UpdatePhase.Downloading && us.Phase != UpdatePhase.Checking)
+                        UpdateService.CheckAndDownload(true);
+                });
+            };
+            menu.Items.Add(checkUpdates);
+
+            menu.Items.Add(new WinForms.ToolStripSeparator());
             WinForms.ToolStripMenuItem exit = new WinForms.ToolStripMenuItem("Exit Optimizer");
             exit.Click += delegate { OnUi(delegate { ExitApp(); }); };
             menu.Items.Add(exit);
@@ -267,6 +335,8 @@ namespace Optimizer
                 BoostState st = engine.GetState();
                 string mode = !st.Enabled ? "Paused" : (st.ThermalThrottled ? (st.Turbo ? "Turbo" : "Safe") + " \u00B7 Cooling" : (st.Turbo ? "Turbo" : "Safe"));
                 string tip = "Optimizer \u2014 " + mode;
+                UpdateStatus us = UpdateService.Snapshot();
+                if (us.Phase == UpdatePhase.Ready && !string.IsNullOrEmpty(us.LatestVersion)) tip += " \u00B7 update " + us.LatestVersion + " ready";
                 tray.Text = tip.Length > 62 ? tip.Substring(0, 62) : tip;
             }
             catch { }
@@ -335,16 +405,16 @@ namespace Optimizer
             try
             {
                 UpdateStatus st = UpdateService.Snapshot();
-                if (st.Phase == UpdatePhase.Ready && st.LatestVersion != updateNotifiedVersion)
+                OnUi(delegate
                 {
-                    updateNotifiedVersion = st.LatestVersion;
-                    string ver = st.LatestVersion;
-                    OnUi(delegate
+                    UpdateTray();
+                    if (st.Phase == UpdatePhase.Ready && st.LatestVersion != updateNotifiedVersion)
                     {
-                        ShowTrayTip("Optimizer update v" + ver + " ready",
+                        updateNotifiedVersion = st.LatestVersion;
+                        ShowTrayTip("Optimizer update v" + st.LatestVersion + " ready",
                             "Open Optimizer and click Restart & update, or it installs the next time you exit.");
-                    });
-                }
+                    }
+                });
             }
             catch { }
         }

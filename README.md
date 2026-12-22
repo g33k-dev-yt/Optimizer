@@ -63,38 +63,53 @@ colour. If you change an option by hand, the chip turns off until the settings m
 ## Auto-update
 
 Optimizer keeps itself current. A few seconds after launch (and then every 6 hours) it asks GitHub
-Releases for the latest version, compares it with the version built into the exe (`v1.2.0` next to
+Releases for the latest version, compares it with the version built into the exe (`v1.3.0` next to
 the logo), and if a newer one exists it downloads `Optimizer.exe` into
 `%APPDATA%\Optimizer\update\` in the background.
 
-- The title-bar pill shows progress: **DOWNLOADING v1.3.0 · 42%** → **UPDATE v1.3.0 READY** with a
+- The title-bar pill shows progress: **DOWNLOADING v1.4.0 · 42%** → **UPDATE v1.4.0 READY** with a
   **Restart & update** button. Clicking it restarts Optimizer on the new version right away.
 - You can ignore it: a downloaded update is installed **silently when you exit** (via ✕ or the tray
   menu) and the new version is used the next time Optimizer starts. A tray notification appears once
-  when an update becomes ready.
+  when an update becomes ready, and the tray tooltip shows `· update 1.4.0 ready`.
 - Every download is verified before it is accepted: SHA-256 checksum against the release's
   `Optimizer.exe.sha256` asset (when present), the exe must report product name `Optimizer` and a
   file version at least as new as the release tag. Anything else is discarded and never run.
-- Click the version label (`v1.2.0`) to check for updates manually; the pill briefly shows
-  **UP TO DATE** or **UPDATE CHECK FAILED** (network down, no release published yet).
-- Switch **Auto-update** off in the footer to stop automatic checks entirely (manual checks still
-  work); the setting is saved in `settings.ini` (`AutoUpdate`).
+- Click the version label (`v1.3.0`) or tray menu → **Check for updates** to check manually; the
+  pill briefly shows **UP TO DATE** or **UPDATE CHECK FAILED** (network down, no release published
+  yet), and hovering the pill repeats the status message.
+- Switch **Auto-update** off in the footer to stop automatic checks entirely: an in-flight download
+  is aborted, a downloaded update is deleted and the pill disappears (manual checks still work); the
+  setting is saved in `settings.ini` (`AutoUpdate`). Switching it back on checks immediately.
+- Leftovers are cleaned up: on every launch a staged update that is missing its `pending.ini`, is not
+  newer than the running exe or is not an `Optimizer` build is deleted, as is the staged file once
+  the new version is installed.
 - The swap itself is done by the new exe in a tiny helper mode: `Optimizer.exe --apply-update <pid>
   "<path to Optimizer.exe>" [--relaunch]` waits for the old process to exit, copies itself over the
-  target (with retries) and optionally launches it. No admin rights needed unless Optimizer itself
-  is running elevated.
+  target (with retries) and optionally launches it. The helper is started by Optimizer, so it
+  inherits admin rights and causes no extra UAC prompt.
 
 ### Publishing a new version
 
+One command does everything (bump, build, checksum, commit, tag, push, GitHub release):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\release.ps1 -Version 1.4.0 -Notes "What's new in 1.4.0"
+```
+
+It needs `gh` logged in (`gh auth status`), `git`, and push access to `g33k-dev-yt/Optimizer`.
+Running copies pick the release up within 6 hours (or immediately via the version label / tray →
+Check for updates), download it, and install it on next exit or via **Restart & update**.
+
+Manual equivalent:
+
 1. Bump the version in `src\AssemblyInfo.cs` (`AssemblyVersion` / `AssemblyFileVersion` /
-   `AssemblyInformationalVersion`, e.g. `1.3.0`).
+   `AssemblyInformationalVersion`, e.g. `1.4.0`).
 2. Build: `powershell -ExecutionPolicy Bypass -File .\build.ps1` → `Optimizer.exe`.
 3. Create the checksum file: `(Get-FileHash .\Optimizer.exe -Algorithm SHA256).Hash.ToLower() + "  Optimizer.exe" | Set-Content Optimizer.exe.sha256 -NoNewline -Encoding ascii`.
-4. Publish a GitHub release on `g33k-dev-yt/Optimizer` with tag `v1.3.0` and upload **both**
-   `Optimizer.exe` and `Optimizer.exe.sha256` as release assets (e.g. `gh release create v1.3.0
-   .\Optimizer.exe .\Optimizer.exe.sha256 --repo g33k-dev-yt/Optimizer --title "Optimizer 1.3.0"`).
-5. Running copies pick it up within 6 hours (or immediately via the version label → check), download
-   it, and install it on next exit or via **Restart & update**.
+4. Publish a GitHub release on `g33k-dev-yt/Optimizer` with tag `v1.4.0` and upload **both**
+   `Optimizer.exe` and `Optimizer.exe.sha256` as release assets (e.g. `gh release create v1.4.0
+   .\Optimizer.exe .\Optimizer.exe.sha256 --repo g33k-dev-yt/Optimizer --title "Optimizer 1.4.0"`).
 
 The feed is `https://api.github.com/repos/g33k-dev-yt/Optimizer/releases/latest`; the updater looks
 for assets literally named `Optimizer.exe` and `Optimizer.exe.sha256`. Set the environment variable
@@ -102,23 +117,26 @@ for assets literally named `Optimizer.exe` and `Optimizer.exe.sha256`. Set the e
 
 ## Behaviour
 
-- **Starts with Windows** — `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` → `Optimizer.exe --autostart`
-  (toggle in the footer). Starts minimised to the tray.
+- **Always runs as administrator** — `Optimizer.exe` requests admin rights (`requireAdministrator` in
+  `app.manifest`), so Windows shows a UAC prompt every time you launch it (your account needs to be an
+  administrator). Running elevated is what gives Optimizer the real CPU temperature sensor, the
+  Ultimate Performance power plan and the ability to boost elevated apps too.
+- **Starts with Windows** — toggle in the footer. Autostart is a Task Scheduler logon task named
+  `Optimizer` with the highest run level (`Optimizer.exe --autostart`), so it starts elevated and
+  minimised to the tray **without** a UAC prompt at logon; a Run-key entry cannot do that for an admin
+  app. Switching the toggle off deletes the task.
 - **Lives in the tray** — the title-bar **–** button hides the window to the tray and boosting
   continues; double-click the tray icon to reopen, right-click for quick actions (Boost on/off,
-  Safe/Turbo, Restore Windows defaults, Exit). The title-bar **✕** button exits Optimizer completely
+  Safe/Turbo, Restore Windows defaults, Check for updates, Exit). The title-bar **✕** button exits Optimizer completely
   (restoring your Windows settings), just like the tray menu's **Exit**.
 - **Single instance** — launching `Optimizer.exe` again just brings the existing window to the front.
-- **Elevation is optional** — click **Restart as administrator** in the Thermal guard card to run
-  with admin rights; that unlocks the real temperature sensor and lets Turbo create the Ultimate
-  Performance plan. The autostart entry always launches in standard mode (no UAC prompt at logon).
 - **Exit restores everything** — power plan, CPU limits, registry tweaks and priorities go back
   to their original values. If the process is ever killed, the saved snapshot is used to clean
   up on the next launch.
 
 ## Using it
 
-1. Double-click `Optimizer.exe`.
+1. Double-click `Optimizer.exe` and accept the UAC prompt (it always runs as administrator).
 2. Flip the big **Safe / Turbo** switch.
 3. Leave it running — it sits in the tray and starts with Windows.
 
@@ -172,13 +190,14 @@ Set the environment variable `OPTIMIZER_DEBUG=1` before launching to append a tr
 Optimizer\
   Optimizer.exe         compiled app
   build.ps1             one-command build
-  app.manifest          PerMonitorV2 DPI aware, asInvoker
+  app.manifest          PerMonitorV2 DPI aware, requireAdministrator
   assets\icon.ico       app + tray icon (generated)
   docs\screenshot-safe.png         main window with the preset bar
   docs\screenshot-new-preset.png   "New preset" dialog
   tools\make-icon.ps1   icon generator (System.Drawing)
+  tools\release.ps1     one-command release: bump version, build, checksum, tag, push, gh release
   src\
-    AssemblyInfo.cs     product name + version (1.2.0) used by the updater
+    AssemblyInfo.cs     product name + version (1.3.0) used by the updater
     Native.cs           P/Invoke (process priority, timer, CPU/memory sampling)
     Settings.cs         settings.ini + snapshot of original system values
     Presets.cs          Preset model, built-in presets, custom preset store (presets.ini)

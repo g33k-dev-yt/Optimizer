@@ -962,7 +962,7 @@ namespace Optimizer
 
             autostartSwitch = new ToggleSwitch(40, 22, Palette.Mint, Palette.MintDeep);
             autostartSwitch.VerticalAlignment = VerticalAlignment.Center;
-            ToolTipService.SetToolTip(autostartSwitch, "Starts Optimizer minimised to the tray when you sign in to Windows");
+            ToolTipService.SetToolTip(autostartSwitch, "Starts Optimizer elevated and minimised to the tray when you sign in to Windows (Task Scheduler logon task \u2014 no UAC prompt)");
             autostartSwitch.Toggled += delegate(bool on)
             {
                 settings.Autostart = on;
@@ -985,8 +985,7 @@ namespace Optimizer
                 settings.AutoUpdate = on;
                 settings.Save();
                 if (on) UpdateService.CheckAndDownload(false);
-                else if (UpdateService.Snapshot().Phase == UpdatePhase.Checking || UpdateService.Snapshot().Phase == UpdatePhase.Downloading)
-                    UpdateService.CancelPending();
+                else UpdateService.Abandon(); // switches off auto-update: drop any downloaded update too
             };
             leftRow.Children.Add(autoUpdateSwitch);
 
@@ -1109,6 +1108,7 @@ namespace Optimizer
             updateDot.Fill = Palette.B(tone);
             updateBtn.Visibility = showBtn ? Visibility.Visible : Visibility.Collapsed;
             if (showBtn) updateBtn.SetAccent(curAccent);
+            ToolTipService.SetToolTip(updatePill, string.IsNullOrEmpty(st.Message) ? msg : st.Message);
         }
 
         // ============================================================ lifecycle

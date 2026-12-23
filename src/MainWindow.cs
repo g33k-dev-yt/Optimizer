@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -70,11 +71,21 @@ namespace Optimizer
         Border updatePill;
         Ellipse updateDot;
         TextBlock updatePillText;
+        TextBlock updateWhatLink;
         GlassButton updateBtn;
         ToggleSwitch autoUpdateSwitch;
         TextBlock versionLink;
         DateTime updateTransientAt = DateTime.MinValue;
         Color curAccent = Palette.Mint, curAccentDeep = Palette.MintDeep;
+        // "What's new" panel under the update pill
+        const double UpdateCardWidth = 464;   // card width; the popup adds an 18px shadow margin on every side
+        const double UpdateCardInset = 18;
+        Popup updatePopup;
+        TextBlock updatePanelTitle;
+        TextBlock updatePanelNotes;
+        TextBlock updatePanelVersions;
+        GlassButton updatePanelRestart;
+        DateTime updatePanelClosedAt = DateTime.MinValue;
 
         public MainWindow(BoostEngine engine, Settings settings)
         {
@@ -99,6 +110,7 @@ namespace Optimizer
             try { Icon = Program.WindowIcon; } catch { }
 
             BuildUi();
+            BuildUpdatePopup();
 
             Closing += OnClosing;
             Loaded += OnLoaded;
@@ -490,10 +502,11 @@ namespace Optimizer
             versionLink.VerticalAlignment = VerticalAlignment.Center;
             versionLink.Cursor = Cursors.Hand;
             versionLink.Background = Brushes.Transparent;
-            ToolTipService.SetToolTip(versionLink, "Optimizer v" + UpdateService.CurrentVersionText + " \u00B7 click to check for updates");
+            ToolTipService.SetToolTip(versionLink, "Optimizer v" + UpdateService.CurrentVersionText + " \u00B7 click to check for updates \u00B7 right-click for update history");
             versionLink.MouseEnter += delegate { versionLink.Foreground = Palette.B(Palette.Ink); };
             versionLink.MouseLeave += delegate { versionLink.Foreground = Palette.B(Palette.Muted); };
             versionLink.MouseLeftButtonUp += delegate { CheckForUpdatesManually(); };
+            versionLink.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; OpenUpdateHistoryDialog(); };
             brand.Children.Add(versionLink);
 
             // update pill (column 1, right aligned, hidden while there is nothing to say)
@@ -516,9 +529,22 @@ namespace Optimizer
             updateDot.VerticalAlignment = VerticalAlignment.Center;
             updateRow.Children.Add(updateDot);
             updatePillText = Ui.Mono("", 10, Palette.Ink, FontWeights.Bold);
-            updatePillText.Margin = new Thickness(7, 1, 4, 0);
+            updatePillText.Margin = new Thickness(7, 1, 0, 0);
             updatePillText.VerticalAlignment = VerticalAlignment.Center;
             updateRow.Children.Add(updatePillText);
+            // opens the "What's new" panel (release notes + Remind me later / Skip this version)
+            updateWhatLink = Ui.Mono("WHAT'S NEW", 9.5, Palette.Mint, FontWeights.Bold);
+            updateWhatLink.Margin = new Thickness(10, 1, 4, 0);
+            updateWhatLink.VerticalAlignment = VerticalAlignment.Center;
+            updateWhatLink.Cursor = Cursors.Hand;
+            updateWhatLink.Background = Brushes.Transparent;
+            updateWhatLink.Visibility = Visibility.Collapsed;
+            ToolTipService.SetToolTip(updateWhatLink, "See what changed in this version, or skip it for now");
+            updateWhatLink.MouseEnter += delegate { updateWhatLink.Foreground = Palette.B(Palette.Ink); };
+            updateWhatLink.MouseLeave += delegate { updateWhatLink.Foreground = Palette.B(curAccent); };
+            updateWhatLink.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; };
+            updateWhatLink.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; ToggleUpdatePanel(); };
+            updateRow.Children.Add(updateWhatLink);
             updateBtn = new GlassButton("Restart & update", true, Palette.Mint, 22);
             updateBtn.CornerRadius = new CornerRadius(11);
             updateBtn.Padding = new Thickness(10, 0, 10, 0);
@@ -528,6 +554,13 @@ namespace Optimizer
             ToolTipService.SetToolTip(updateBtn, "Restart Optimizer now on the new version");
             updateBtn.Clicked += delegate { RestartForUpdate(); };
             updateRow.Children.Add(updateBtn);
+            // clicking the pill anywhere else (label, dot, empty pill space) also opens the panel
+            updatePill.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                DependencyObject src = e.OriginalSource as DependencyObject;
+                if (Ui.IsInside(src, updateBtn) || Ui.IsInside(src, updateWhatLink)) return;
+                ToggleUpdatePanel();
+            };
             updatePill.Child = updateRow;
             bar.Children.Add(updatePill);
             Grid.SetColumn(updatePill, 1);
@@ -1058,7 +1091,14 @@ namespace Optimizer
         void CheckForUpdatesManually()
         {
             UpdateStatus cur = UpdateService.Snapshot();
-            if (cur.Phase == UpdatePhase.Ready) { RefreshUpdateUi(); return; }
+            if (cur.Phase == UpdatePhase.Ready)
+            {
+                // clicking the version label always brings a hidden ("Remind me later") update back
+                if (cur.Snoozed) { UpdateService.CancelSnooze(); OpenUpdatePanel(); }
+                else ToggleUpdatePanel();
+                return;
+            }
+            // a manual check also clears an earlier "Skip this version", so the skipped release is offered again
             UpdateService.CheckAndDownload(true);
         }
 
@@ -1072,6 +1112,170 @@ namespace Optimizer
             }
         }
 
+        public void OpenUpdateHistoryDialog()
+        {
+            UpdateHistoryDialog dlg = new UpdateHistoryDialog();
+            dlg.Owner = this;
+            dlg.ShowDialog();
+            RefreshUi();
+        }
+
+        // ---- "What's new" panel: a glass flyout under the update pill with the release notes from the feed
+
+        void BuildUpdatePopup()
+        {
+            updatePopup = new Popup();
+            updatePopup.PlacementTarget = updatePill;
+            updatePopup.Placement = PlacementMode.Bottom;
+            updatePopup.AllowsTransparency = true;
+            updatePopup.StaysOpen = false;
+            updatePopup.PopupAnimation = PopupAnimation.None;
+            updatePopup.VerticalOffset = 6;
+            // StaysOpen=false closes the popup on the press that lands on the pill; remember when so the
+            // matching release does not instantly reopen it.
+            updatePopup.Closed += delegate { updatePanelClosedAt = DateTime.UtcNow; };
+
+            Border card = new Border();
+            card.Width = UpdateCardWidth;
+            card.Margin = new Thickness(UpdateCardInset);
+            card.CornerRadius = new CornerRadius(18);
+            LinearGradientBrush bg = new LinearGradientBrush();
+            bg.StartPoint = new Point(0, 0);
+            bg.EndPoint = new Point(1, 1);
+            bg.GradientStops.Add(new GradientStop(Palette.BgTop, 0));
+            bg.GradientStops.Add(new GradientStop(Palette.BgBottom, 1));
+            card.Background = bg;
+            card.BorderBrush = Palette.Hairline(0.30, 0.06);
+            card.BorderThickness = new Thickness(1);
+            DropShadowEffect shadow = new DropShadowEffect();
+            shadow.BlurRadius = 26; shadow.ShadowDepth = 0; shadow.Opacity = 0.6; shadow.Color = Colors.Black;
+            card.Effect = shadow;
+
+            StackPanel sp = new StackPanel();
+            sp.Margin = new Thickness(20, 16, 20, 16);
+            card.Child = sp;
+
+            TextBlock eyebrow = Ui.Mono("WHAT'S NEW", 10, Palette.Dim, FontWeights.Bold);
+            sp.Children.Add(eyebrow);
+
+            updatePanelTitle = Ui.Txt("Optimizer update", 19, Palette.Ink, FontWeights.SemiBold, Palette.Sans);
+            updatePanelTitle.Margin = new Thickness(0, 3, 0, 0);
+            updatePanelTitle.TextTrimming = TextTrimming.CharacterEllipsis;
+            sp.Children.Add(updatePanelTitle);
+
+            Border rule = new Border();
+            rule.Height = 1;
+            rule.Background = Palette.A(Colors.White, 0.08);
+            rule.Margin = new Thickness(0, 12, 0, 0);
+            sp.Children.Add(rule);
+
+            ScrollViewer scroll = new ScrollViewer();
+            scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            scroll.MaxHeight = 210;
+            scroll.Margin = new Thickness(0, 10, 0, 0);
+            sp.Children.Add(scroll);
+
+            updatePanelNotes = new TextBlock();
+            updatePanelNotes.FontFamily = Palette.Sans;
+            updatePanelNotes.FontSize = 12.5;
+            updatePanelNotes.Foreground = Palette.A(Palette.Ink, 0.86);
+            updatePanelNotes.TextWrapping = TextWrapping.Wrap;
+            updatePanelNotes.LineHeight = 19;
+            updatePanelNotes.Margin = new Thickness(0, 0, 10, 0);
+            scroll.Content = updatePanelNotes;
+
+            StackPanel actions = new StackPanel();
+            actions.Orientation = Orientation.Horizontal;
+            actions.Margin = new Thickness(0, 14, 0, 0);
+            sp.Children.Add(actions);
+
+            updatePanelRestart = new GlassButton("Restart & update", true, Palette.Mint, 30);
+            updatePanelRestart.CornerRadius = new CornerRadius(11);
+            updatePanelRestart.Padding = new Thickness(10, 0, 10, 0);
+            updatePanelRestart.VerticalAlignment = VerticalAlignment.Center;
+            ToolTipService.SetToolTip(updatePanelRestart, "Restart Optimizer now on the new version");
+            updatePanelRestart.Clicked += delegate { updatePopup.IsOpen = false; RestartForUpdate(); };
+            actions.Children.Add(updatePanelRestart);
+
+            GlassButton later = new GlassButton("Remind me later", false, Palette.Mint, 30);
+            later.CornerRadius = new CornerRadius(11);
+            later.Padding = new Thickness(9, 0, 9, 0);
+            later.Margin = new Thickness(6, 0, 0, 0);
+            later.VerticalAlignment = VerticalAlignment.Center;
+            ToolTipService.SetToolTip(later, "Hide this update for 24 hours \u2014 it stays downloaded and is not installed when you exit");
+            later.Clicked += delegate
+            {
+                updatePopup.IsOpen = false;
+                UpdateService.RemindLater(24);
+            };
+            actions.Children.Add(later);
+
+            GlassButton skip = new GlassButton("Skip this version", false, Palette.Mint, 30);
+            skip.CornerRadius = new CornerRadius(11);
+            skip.Padding = new Thickness(9, 0, 9, 0);
+            skip.Margin = new Thickness(6, 0, 0, 0);
+            skip.VerticalAlignment = VerticalAlignment.Center;
+            ToolTipService.SetToolTip(skip, "Don't offer this version again \u2014 a newer release is still offered, and checking for updates by hand finds it again");
+            skip.Clicked += delegate
+            {
+                updatePopup.IsOpen = false;
+                UpdateService.SkipThisVersion();
+            };
+            actions.Children.Add(skip);
+
+            Grid foot = new Grid();
+            foot.Margin = new Thickness(0, 12, 0, 0);
+            foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            sp.Children.Add(foot);
+
+            TextBlock historyLink = Ui.Mono("UPDATE HISTORY", 9.5, Palette.Muted, FontWeights.Bold);
+            historyLink.HorizontalAlignment = HorizontalAlignment.Left;
+            historyLink.VerticalAlignment = VerticalAlignment.Center;
+            historyLink.Cursor = Cursors.Hand;
+            historyLink.Background = Brushes.Transparent;
+            historyLink.MouseEnter += delegate { historyLink.Foreground = Palette.B(Palette.Ink); };
+            historyLink.MouseLeave += delegate { historyLink.Foreground = Palette.B(Palette.Muted); };
+            historyLink.MouseLeftButtonUp += delegate { updatePopup.IsOpen = false; OpenUpdateHistoryDialog(); };
+            foot.Children.Add(historyLink);
+
+            updatePanelVersions = Ui.Mono("", 9.5, Palette.Dim, FontWeights.Normal);
+            updatePanelVersions.VerticalAlignment = VerticalAlignment.Center;
+            foot.Children.Add(updatePanelVersions);
+            Grid.SetColumn(updatePanelVersions, 1);
+
+            updatePopup.Child = card;
+        }
+
+        void ToggleUpdatePanel()
+        {
+            if (updatePopup == null) return;
+            if (updatePopup.IsOpen) { updatePopup.IsOpen = false; return; }
+            if ((DateTime.UtcNow - updatePanelClosedAt).TotalMilliseconds < 250) return;
+            OpenUpdatePanel();
+        }
+
+        void OpenUpdatePanel()
+        {
+            if (updatePopup == null || updatePill == null) return;
+            UpdateStatus st = UpdateService.Snapshot();
+            if (st.Phase != UpdatePhase.Ready || st.Snoozed) return;
+            string ver = st.LatestVersion ?? "";
+            updatePanelTitle.Text = "Optimizer v" + ver + " is ready";
+            string notes = st.Notes ?? "";
+            updatePanelNotes.Text = notes.Length > 0
+                ? notes
+                : "This release came without notes. The update is already downloaded and verified \u2014 restart Optimizer to start using it.";
+            updatePanelRestart.SetAccent(curAccent);
+            updatePanelVersions.Text = "v" + UpdateService.CurrentVersionText + "  \u2192  v" + ver;
+            // line the card's right edge up with the pill's right edge: PlacementMode.Bottom lines the popup's
+            // left edge up with the pill's left edge, and the popup is 18px (shadow margin) wider than the card
+            double pillWidth = updatePill.ActualWidth > 0 ? updatePill.ActualWidth : 340;
+            updatePopup.HorizontalOffset = pillWidth - UpdateCardWidth - UpdateCardInset;
+            updatePopup.IsOpen = true;
+        }
+
         /// <summary>Paints the title-bar update pill from the UpdateService state.</summary>
         void RefreshUpdateUi()
         {
@@ -1080,6 +1284,7 @@ namespace Optimizer
             string msg = "";
             Color tone = Palette.Muted;
             bool showBtn = false;
+            bool showWhat = false;
             bool visible = true;
 
             switch (st.Phase)
@@ -1093,9 +1298,17 @@ namespace Optimizer
                     tone = Palette.Amber;
                     break;
                 case UpdatePhase.Ready:
-                    msg = "UPDATE v" + st.LatestVersion + " READY";
-                    tone = curAccent;
-                    showBtn = true;
+                    if (st.Snoozed)
+                    {
+                        visible = false; // "Remind me later": still ready, just out of sight until the snooze ends
+                    }
+                    else
+                    {
+                        msg = "UPDATE v" + st.LatestVersion + " READY";
+                        tone = curAccent;
+                        showBtn = true;
+                        showWhat = true;
+                    }
                     break;
                 case UpdatePhase.UpToDate:
                     msg = "UP TO DATE \u00B7 v" + UpdateService.CurrentVersionText;
@@ -1122,6 +1335,7 @@ namespace Optimizer
 
             if (!visible)
             {
+                if (updatePopup != null && updatePopup.IsOpen) updatePopup.IsOpen = false;
                 updatePill.Visibility = Visibility.Collapsed;
                 return;
             }
@@ -1133,9 +1347,13 @@ namespace Optimizer
             updatePill.BorderBrush = Palette.A(tone, 0.34);
             updatePill.Padding = new Thickness(11, 0, showBtn ? 4 : 11, 0);
             updateDot.Fill = Palette.B(tone);
+            updateWhatLink.Visibility = showWhat ? Visibility.Visible : Visibility.Collapsed;
+            if (showWhat) updateWhatLink.Foreground = Palette.B(tone);
+            updatePill.Cursor = showWhat ? Cursors.Hand : null;
             updateBtn.Visibility = showBtn ? Visibility.Visible : Visibility.Collapsed;
             if (showBtn) updateBtn.SetAccent(curAccent);
-            ToolTipService.SetToolTip(updatePill, string.IsNullOrEmpty(st.Message) ? msg : st.Message);
+            if (showWhat) ToolTipService.SetToolTip(updatePill, "Click to see what's new in v" + st.LatestVersion + " \u2014 restart now, remind me later, or skip this version");
+            else ToolTipService.SetToolTip(updatePill, string.IsNullOrEmpty(st.Message) ? msg : st.Message);
         }
 
         // ============================================================ lifecycle
@@ -1213,6 +1431,9 @@ namespace Optimizer
                         "Optimizer lowered everything and saved a repair-shop report. Open it from Crash reports.");
                 }
 
+                // a "Remind me later" snooze that ran out brings the update pill back
+                UpdateService.CheckSnooze();
+
                 // transient update messages ("up to date", "check failed") fade away after a few seconds
                 UpdateStatus ust = UpdateService.Snapshot();
                 if ((ust.Phase == UpdatePhase.UpToDate || ust.Phase == UpdatePhase.Failed)
@@ -1263,6 +1484,7 @@ namespace Optimizer
         {
             allowClose = true;
             timer.Stop();
+            try { if (updatePopup != null) updatePopup.IsOpen = false; } catch { }
             try { UpdateService.Changed -= OnUpdateChanged; } catch { }
         }
 

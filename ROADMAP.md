@@ -8,7 +8,7 @@ and deep-tweak restore too.
 |---|---|---|---|
 | **1.4.0** ✅ shipped | Per-app profiles | Pick an exe (e.g. `cs2.exe`, `blender.exe`) and a preset; when that app becomes foreground the preset applies, and the previous one returns when you switch away. | Biggest practical win; reuses the existing foreground-app detection. |
 | **1.4.1** ✅ shipped | Button + picker fixes | Fixed buttons swallowed by the title-bar drag handler; App profiles picks from a running-apps list or via the File Explorer dialog. | Patch for 1.4.0. |
-| **1.5.0** | Richer update experience | "What's new" panel on the update pill (release notes from the feed), **Skip this version**, **Remind me later**, update history in a small dialog. | The updater works; now make it informative instead of just a button. |
+| **1.5.0** ✅ shipped | Richer update experience | "What's new" panel on the update pill (release notes from the feed), **Skip this version**, **Remind me later**, update history in a small dialog. | The updater works; now make it informative instead of just a button. |
 | **1.6.0** | Auto rules | "Safe on battery, Turbo on AC", plus time windows (e.g. Turbo 18:00–23:00, Quiet overnight). | Turns the app from manual toggle into set-and-forget; presets model already covers the targets. |
 | **1.7.0** | Telemetry upgrade | 60-second CPU load + temperature sparklines, throttle-event log ("Thermal guard engaged · 21:14 · 91 °C"), peak temperature today. | Makes the Thermal guard card actually useful and trustworthy. |
 | **1.8.0** | Backup, import & hotkeys | Export/import presets + settings as one `.json`/`.ini`; global hotkeys (toggle boost, apply preset 1–4). | Cheap to build on `Presets.cs` / `Settings.cs`, helps power users and moving machines. |
@@ -22,4 +22,4 @@ and deep-tweak restore too.
 
 - 1.4.0 and 1.9.0 are the two bigger bets (new engine code, new self-tests) — the rest are 1-file or
   dialog-sized changes.
-- 1.4.0 and 1.4.1 are already published (tags `v1.4.0`, `v1.4.1`). Next up: **1.5.0**.
+- 1.4.0, 1.4.1 and 1.5.0 are already published (tags `v1.4.0`, `v1.4.1`, `v1.5.0`). Next up: **1.6.0**.

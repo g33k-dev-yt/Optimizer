@@ -20,6 +20,9 @@ namespace Optimizer
         public string Message = "";
         public int Progress = 0;
         public bool Manual = false;
+        public string Notes = "";        // release notes from the feed, lightly cleaned for display
+        public string ReleaseUrl = "";   // GitHub release page (html_url)
+        public bool Snoozed = false;     // Ready, but "Remind me later" hides it for now
     }
 
     /// <summary>
@@ -141,8 +144,125 @@ namespace Optimizer
                 c.Message = status.Message;
                 c.Progress = status.Progress;
                 c.Manual = status.Manual;
+                c.Notes = status.Notes;
+                c.ReleaseUrl = status.ReleaseUrl;
+                c.Snoozed = status.Phase == UpdatePhase.Ready && IsSnoozedNow();
                 return c;
             }
+        }
+
+        // ------------------------------------------------------------------ skip / snooze ("Remind me later")
+
+        /// <summary>Gives the service the settings object that stores the skipped version and snooze time.</summary>
+        public static void UseSettings(Settings settings) { if (settings != null) autoSettings = settings; }
+
+        /// <summary>Version the user asked not to be offered again (empty when none).</summary>
+        public static string SkippedVersion
+        {
+            get { Settings s = autoSettings; return s == null ? "" : (s.SkipUpdateVersion ?? ""); }
+        }
+
+        /// <summary>True while a ready update is hidden by "Remind me later".</summary>
+        public static bool IsSnoozedNow()
+        {
+            Settings s = autoSettings;
+            return s != null && s.SnoozeUntilTicks > 0 && s.SnoozeUntilTicks > DateTime.UtcNow.Ticks;
+        }
+
+        /// <summary>
+        /// "Skip this version": forget the downloaded update and stop offering that version to automatic checks.
+        /// A later, newer release is offered normally, and a manual check offers the skipped one again.
+        /// </summary>
+        public static void SkipThisVersion()
+        {
+            string v;
+            lock (gate) { v = status.LatestVersion; }
+            if (string.IsNullOrEmpty(v)) return;
+            Settings s = autoSettings;
+            if (s != null)
+            {
+                s.SkipUpdateVersion = v;
+                s.SnoozeUntilTicks = 0;
+                s.Save();
+            }
+            cancelRequested = true;
+            DiscardStaged();
+            lock (gate)
+            {
+                status.Phase = UpdatePhase.Idle;
+                status.Message = "";
+                status.Progress = 0;
+                status.Notes = "";
+                status.ReleaseUrl = "";
+            }
+            Diag.Log("update skipped by user: " + v);
+            RaiseChanged();
+        }
+
+        /// <summary>"Remind me later": keep the ready update on disk but hide the pill and tray tip for a while.</summary>
+        public static void RemindLater(int hours)
+        {
+            lock (gate) { if (status.Phase != UpdatePhase.Ready) return; }
+            Settings s = autoSettings;
+            if (s == null) return;
+            s.SnoozeUntilTicks = DateTime.UtcNow.AddHours(hours).Ticks;
+            s.Save();
+            Diag.Log("update snoozed for " + hours.ToString(CultureInfo.InvariantCulture) + "h");
+            RaiseChanged();
+        }
+
+        /// <summary>Brings a snoozed update back right away (manual check).</summary>
+        public static void CancelSnooze()
+        {
+            Settings s = autoSettings;
+            if (s == null || s.SnoozeUntilTicks == 0) return;
+            s.SnoozeUntilTicks = 0;
+            s.Save();
+            RaiseChanged();
+        }
+
+        /// <summary>
+        /// Called from the UI tick: when a snooze runs out the ready update becomes visible again.
+        /// Returns true when the snooze ended.
+        /// </summary>
+        public static bool CheckSnooze()
+        {
+            Settings s = autoSettings;
+            if (s == null || s.SnoozeUntilTicks == 0) return false;
+            if (DateTime.UtcNow.Ticks <= s.SnoozeUntilTicks) return false;
+            s.SnoozeUntilTicks = 0;
+            s.Save();
+            bool ready;
+            lock (gate) ready = status.Phase == UpdatePhase.Ready;
+            if (ready) RaiseChanged();
+            return true;
+        }
+
+        /// <summary>Clears a remembered "skip this version" (the user asked to check again).</summary>
+        public static void ClearSkipped()
+        {
+            Settings s = autoSettings;
+            if (s == null || string.IsNullOrEmpty(s.SkipUpdateVersion)) return;
+            s.SkipUpdateVersion = "";
+            s.Save();
+        }
+
+        /// <summary>Self-test hook: pretends an update is downloaded and ready, with the given release notes.</summary>
+        public static void SetReadyForTest(string version, string rawNotes, string releaseUrl)
+        {
+            cancelRequested = false;
+            lock (gate)
+            {
+                checking = false;
+                status.Phase = UpdatePhase.Ready;
+                status.Progress = 100;
+                status.LatestVersion = version ?? "";
+                status.Message = "Update v" + (version ?? "") + " is ready to install.";
+                status.Manual = false;
+                status.Notes = FormatNotes(rawNotes);
+                status.ReleaseUrl = releaseUrl ?? "";
+            }
+            RaiseChanged();
         }
 
         static void Set(UpdatePhase phase, string message, int progress, bool manual)
@@ -211,6 +331,8 @@ namespace Optimizer
                 status.Manual = manual;
                 status.Message = "Checking for updates\u2026";
                 status.Progress = 0;
+                status.Notes = "";
+                status.ReleaseUrl = "";
             }
             RaiseChanged();
             Thread t = new Thread(delegate() { RunCheck(manual); });
@@ -239,7 +361,7 @@ namespace Optimizer
         /// <summary>Starts the automatic check loop (a few seconds after launch, then every 6 hours).</summary>
         public static void StartAuto(Settings settings)
         {
-            autoSettings = settings;
+            if (settings != null) autoSettings = settings;
             RestoreStaged();
             if (autoThread != null) return;
             autoThread = new Thread(delegate()
@@ -297,6 +419,8 @@ namespace Optimizer
                     status.LatestVersion = VersionText(fv);
                     status.Message = "Update v" + VersionText(fv) + " is ready to install.";
                     status.Manual = false;
+                    status.Notes = UnescapePendingNotes(ReadPendingField("Notes"));
+                    status.ReleaseUrl = ReadPendingField("Url") ?? "";
                 }
                 RaiseChanged();
             }
@@ -324,6 +448,8 @@ namespace Optimizer
                 status.Phase = UpdatePhase.Idle;
                 status.Message = "";
                 status.Progress = 0;
+                status.Notes = "";
+                status.ReleaseUrl = "";
             }
             RaiseChanged();
         }
@@ -375,10 +501,11 @@ namespace Optimizer
             try
             {
                 Diag.Log("update check " + ActiveFeedUrl);
-                string tag, exeUrl, shaUrl;
+                string tag, exeUrl, shaUrl, feedNotes, releaseUrl;
                 string json = HttpGetText(ActiveFeedUrl);
                 if (cancelRequested) { CancelFinish(); return; }
-                if (!ParseFeed(json, out tag, out exeUrl, out shaUrl) || exeUrl == null)
+                bool feedOk = ParseFeed(json, out tag, out exeUrl, out shaUrl, out feedNotes, out releaseUrl);
+                if (!feedOk || exeUrl == null)
                 {
                     Fail(manual, "No update feed available yet");
                     return;
@@ -390,7 +517,13 @@ namespace Optimizer
                     return;
                 }
                 string remoteText = VersionText(remote);
-                lock (gate) { status.LatestVersion = remoteText; }
+                string notesText = FormatNotes(feedNotes);
+                lock (gate)
+                {
+                    status.LatestVersion = remoteText;
+                    status.Notes = notesText;
+                    status.ReleaseUrl = releaseUrl ?? "";
+                }
 
                 if (remote <= CurrentVersion)
                 {
@@ -400,13 +533,45 @@ namespace Optimizer
                     return;
                 }
 
+                // "Skip this version": automatic checks stay quiet about it; a manual check offers it again.
+                string skipped = SkippedVersion;
+                if (skipped.Length > 0 && string.Equals(skipped, remoteText, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (manual)
+                    {
+                        ClearSkipped();
+                    }
+                    else
+                    {
+                        Diag.Log("update " + remoteText + " skipped by user");
+                        lock (gate)
+                        {
+                            status.Phase = UpdatePhase.Idle;
+                            status.Message = "";
+                            status.Progress = 0;
+                        }
+                        RaiseChanged();
+                        return;
+                    }
+                }
+
                 // already staged from an earlier session?
                 if (File.Exists(StagedExePath) && File.Exists(PendingPath))
                 {
                     Version staged = ParseVersion(ReadPendingVersion());
                     if (staged != null && staged >= remote)
                     {
-                        Set(UpdatePhase.Ready, "Update v" + remoteText + " is ready to install.", 100, false);
+                        string pendingNotes = UnescapePendingNotes(ReadPendingField("Notes"));
+                        lock (gate)
+                        {
+                            status.Phase = UpdatePhase.Ready;
+                            status.Progress = 100;
+                            status.LatestVersion = remoteText;
+                            status.Message = "Update v" + remoteText + " is ready to install.";
+                            status.Manual = false;
+                            status.Notes = pendingNotes.Length > 0 ? pendingNotes : notesText;
+                            if (!string.IsNullOrEmpty(releaseUrl)) status.ReleaseUrl = releaseUrl;
+                        }
                         RaiseChanged();
                         return;
                     }
@@ -451,7 +616,7 @@ namespace Optimizer
                 }
                 try { if (File.Exists(StagedExePath)) File.Delete(StagedExePath); } catch { }
                 File.Move(part, StagedExePath);
-                WritePending(remoteText);
+                WritePending(remoteText, notesText, releaseUrl);
 
                 lock (gate)
                 {
@@ -460,6 +625,8 @@ namespace Optimizer
                     status.LatestVersion = remoteText;
                     status.Message = "Update v" + remoteText + " is ready to install.";
                     status.Manual = false;
+                    status.Notes = notesText;
+                    status.ReleaseUrl = releaseUrl ?? "";
                     checking = false;
                 }
                 Diag.Log("update staged " + remoteText);
@@ -508,11 +675,23 @@ namespace Optimizer
         /// <summary>Extracts the release tag and the Optimizer.exe / Optimizer.exe.sha256 asset URLs from GitHub's JSON.</summary>
         public static bool ParseFeed(string json, out string tag, out string exeUrl, out string shaUrl)
         {
-            tag = null; exeUrl = null; shaUrl = null;
+            string notes, releaseUrl;
+            return ParseFeed(json, out tag, out exeUrl, out shaUrl, out notes, out releaseUrl);
+        }
+
+        /// <summary>Like ParseFeed, and also reads the release notes ("body") and the release page URL.</summary>
+        public static bool ParseFeed(string json, out string tag, out string exeUrl, out string shaUrl, out string notes, out string releaseUrl)
+        {
+            tag = null; exeUrl = null; shaUrl = null; notes = null; releaseUrl = null;
             if (string.IsNullOrEmpty(json)) return false;
             Match tm = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
             if (!tm.Success) return false;
             tag = tm.Groups[1].Value.Trim();
+            Match bm = Regex.Match(json, "\"body\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"", RegexOptions.Singleline);
+            if (bm.Success) notes = UnescapeJson(bm.Groups[1].Value);
+            Match hm = Regex.Match(json, "\"html_url\"\\s*:\\s*\"([^\"]+)\"");
+            if (hm.Success) releaseUrl = UnescapeJson(hm.Groups[1].Value);
+            // the assets array carries its own download URLs; make sure we do not pick "html_url" from an asset
             MatchCollection urls = Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"");
             for (int i = 0; i < urls.Count; i++)
             {
@@ -523,6 +702,76 @@ namespace Optimizer
                 else if (string.Equals(file, ShaAssetName, StringComparison.OrdinalIgnoreCase)) shaUrl = u;
             }
             return true;
+        }
+
+        /// <summary>Turns the JSON string escapes of a release body back into plain text.</summary>
+        public static string UnescapeJson(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            StringBuilder sb = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c != '\\' || i + 1 >= s.Length) { sb.Append(c); continue; }
+                char e = s[++i];
+                switch (e)
+                {
+                    case 'n': sb.Append('\n'); break;
+                    case 'r': sb.Append('\r'); break;
+                    case 't': sb.Append('\t'); break;
+                    case 'b': sb.Append('\b'); break;
+                    case 'f': sb.Append('\f'); break;
+                    case '"': sb.Append('"'); break;
+                    case '\\': sb.Append('\\'); break;
+                    case '/': sb.Append('/'); break;
+                    case 'u':
+                        {
+                            int code;
+                            if (i + 4 < s.Length && int.TryParse(s.Substring(i + 1, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code))
+                            {
+                                sb.Append((char)code);
+                                i += 4;
+                            }
+                            else sb.Append('u');
+                            break;
+                        }
+                    default: sb.Append(e); break;
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Makes GitHub's markdown release notes readable in the What's new panel: headings lose their #,
+        /// bullets become dots, links keep their label and formatting marks are dropped. Blank lines are kept.
+        /// </summary>
+        public static string FormatNotes(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            string text = raw.Replace("\r\n", "\n").Replace('\r', '\n');
+            string[] lines = text.Split('\n');
+            StringBuilder sb = new StringBuilder();
+            bool lastBlank = true;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string t = lines[i].Trim();
+                if (t.Length == 0) { lastBlank = true; continue; }
+                if (t.StartsWith("<!--", StringComparison.Ordinal)) continue;
+                if (Regex.IsMatch(t, "^[-*_]{3,}$")) continue;
+                if (t.StartsWith("```", StringComparison.Ordinal)) continue;
+                t = Regex.Replace(t, "^#{1,6}\\s*", "");
+                t = Regex.Replace(t, "^[-*+]\\s+", "\u2022 ");
+                t = Regex.Replace(t, "\\[([^\\]]+)\\]\\([^)]*\\)", "$1");
+                t = t.Replace("**", "").Replace("__", "").Replace("`", "");
+                if (t.Length == 0) continue;
+                if (sb.Length > 0) sb.Append(lastBlank ? "\n\n" : "\n");
+                sb.Append(t);
+                lastBlank = false;
+            }
+            string s = sb.ToString();
+            const int max = 1400;
+            if (s.Length > max) s = s.Substring(0, max).TrimEnd() + "\u2026";
+            return s;
         }
 
         static string HttpGetText(string url)
@@ -620,32 +869,51 @@ namespace Optimizer
             }
         }
 
-        static void WritePending(string version)
+        /// <summary>Writes pending.ini: the version waiting to be installed, the version it replaces, notes and release page.</summary>
+        public static void WritePending(string version, string notes, string releaseUrl)
         {
             try
             {
                 StringBuilder sb = new StringBuilder();
                 sb.AppendLine("Version=" + version);
+                sb.AppendLine("From=" + CurrentVersionText);
                 sb.AppendLine("Downloaded=" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+                sb.AppendLine("Notes=" + (notes ?? "").Replace("\r", "").Replace("\n", "\\n"));
+                sb.AppendLine("Url=" + (releaseUrl ?? ""));
                 File.WriteAllText(PendingPath, sb.ToString(), new UTF8Encoding(false));
             }
             catch { }
         }
 
-        static string ReadPendingVersion()
+        /// <summary>The version written in pending.ini (the update waiting to be installed), or null.</summary>
+        public static string ReadPendingVersion()
+        {
+            return ReadPendingField("Version");
+        }
+
+        /// <summary>Reads one "Key=Value" line from pending.ini (Version, From, Notes, Url), or null.</summary>
+        public static string ReadPendingField(string key)
         {
             try
             {
-                if (!File.Exists(PendingPath)) return null;
+                if (!File.Exists(PendingPath) || string.IsNullOrEmpty(key)) return null;
+                string prefix = key + "=";
                 string[] lines = File.ReadAllLines(PendingPath, Encoding.UTF8);
                 for (int i = 0; i < lines.Length; i++)
                 {
                     string line = lines[i].Trim();
-                    if (line.StartsWith("Version=", StringComparison.OrdinalIgnoreCase)) return line.Substring(8).Trim();
+                    if (line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return line.Substring(prefix.Length).Trim();
                 }
             }
             catch { }
             return null;
+        }
+
+        /// <summary>Pending notes are stored on one line with \n escapes so pending.ini stays line based.</summary>
+        static string UnescapePendingNotes(string field)
+        {
+            if (string.IsNullOrEmpty(field)) return "";
+            return field.Replace("\\n", "\n");
         }
     }
 }

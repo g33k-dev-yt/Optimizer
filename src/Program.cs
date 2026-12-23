@@ -322,6 +322,10 @@ namespace Optimizer
             };
             menu.Items.Add(checkUpdates);
 
+            WinForms.ToolStripMenuItem updateHistory = new WinForms.ToolStripMenuItem("Update history");
+            updateHistory.Click += delegate { OnUi(delegate { window.ShowFromTray(); window.OpenUpdateHistoryDialog(); }); };
+            menu.Items.Add(updateHistory);
+
             menu.Items.Add(new WinForms.ToolStripSeparator());
             WinForms.ToolStripMenuItem exit = new WinForms.ToolStripMenuItem("Exit Optimizer");
             exit.Click += delegate { OnUi(delegate { ExitApp(); }); };
@@ -353,7 +357,7 @@ namespace Optimizer
                 string mode = !st.Enabled ? "Paused" : (st.ThermalThrottled ? (st.Turbo ? "Turbo" : "Safe") + " \u00B7 Cooling" : (st.Turbo ? "Turbo" : "Safe"));
                 string tip = "Optimizer \u2014 " + mode;
                 UpdateStatus us = UpdateService.Snapshot();
-                if (us.Phase == UpdatePhase.Ready && !string.IsNullOrEmpty(us.LatestVersion)) tip += " \u00B7 update " + us.LatestVersion + " ready";
+                if (us.Phase == UpdatePhase.Ready && !us.Snoozed && !string.IsNullOrEmpty(us.LatestVersion)) tip += " \u00B7 update " + us.LatestVersion + " ready";
                 tray.Text = tip.Length > 62 ? tip.Substring(0, 62) : tip;
             }
             catch { }
@@ -387,7 +391,9 @@ namespace Optimizer
             try { UpdateService.StopAuto(); } catch { }
             try
             {
-                if (UpdateService.Snapshot().Phase == UpdatePhase.Ready) UpdateService.LaunchApplyHelper(false);
+                // a snoozed ("Remind me later") update is not installed on exit; it waits for the user
+                UpdateStatus us = UpdateService.Snapshot();
+                if (us.Phase == UpdatePhase.Ready && !us.Snoozed) UpdateService.LaunchApplyHelper(false);
             }
             catch { }
             try { if (window != null) window.PrepareExit(); } catch { }
@@ -425,7 +431,7 @@ namespace Optimizer
                 OnUi(delegate
                 {
                     UpdateTray();
-                    if (st.Phase == UpdatePhase.Ready && st.LatestVersion != updateNotifiedVersion)
+                    if (st.Phase == UpdatePhase.Ready && !st.Snoozed && st.LatestVersion != updateNotifiedVersion)
                     {
                         updateNotifiedVersion = st.LatestVersion;
                         ShowTrayTip("Optimizer update v" + st.LatestVersion + " ready",
@@ -490,6 +496,18 @@ namespace Optimizer
                     Diag.Log("apply-update helper: could not replace " + target);
                     return 1;
                 }
+                // remember what was installed (the update history dialog reads this back)
+                try
+                {
+                    string newVersion = UpdateService.ReadPendingVersion();
+                    if (string.IsNullOrEmpty(newVersion))
+                    {
+                        FileVersionInfo svi = FileVersionInfo.GetVersionInfo(self);
+                        newVersion = svi == null ? "" : svi.FileVersion;
+                    }
+                    UpdateHistory.Add(newVersion, UpdateService.ReadPendingField("From"));
+                }
+                catch { }
                 try { File.Delete(UpdateService.PendingPath); } catch { }
                 Diag.Log("apply-update helper: replaced " + target + " relaunch=" + relaunch);
                 if (relaunch) StartDetached(target, "");

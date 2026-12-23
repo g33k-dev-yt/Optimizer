@@ -20,6 +20,8 @@ namespace Optimizer
         public bool BoostForeground = true;  // raise priority of the active app
         public int ThermalLimit = 88;        // degrees C before throttling
         public bool AutoUpdate = true;       // download and install new versions automatically
+        public string SkipUpdateVersion = ""; // version the user pressed "Skip this version" on ("" = none)
+        public long SnoozeUntilTicks = 0;    // UTC ticks until "Remind me later" hides a ready update (0 = not snoozed)
         public bool CrashGuard = true;       // slow the PC down and write a report when a crash looks imminent
         public bool FirstRun = true;         // show window + tray tip on first launch
 
@@ -96,6 +98,13 @@ namespace Optimizer
                 case "BoostForeground": BoostForeground = ParseBool(v, BoostForeground); break;
                 case "ThermalLimit": ThermalLimit = ParseInt(v, ThermalLimit); break;
                 case "AutoUpdate": AutoUpdate = ParseBool(v, AutoUpdate); break;
+                case "SkipUpdateVersion": SkipUpdateVersion = (v ?? "").Trim(); break;
+                case "SnoozeUntilTicks":
+                    {
+                        long n;
+                        if (long.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out n) && n >= 0) SnoozeUntilTicks = n;
+                        break;
+                    }
                 case "CrashGuard": CrashGuard = ParseBool(v, CrashGuard); break;
                 case "FirstRun": FirstRun = ParseBool(v, FirstRun); break;
                 case "SnapshotValid": SnapshotValid = ParseBool(v, SnapshotValid); break;
@@ -133,6 +142,8 @@ namespace Optimizer
             if (Mode != "turbo") Mode = "safe";
             if (ThermalLimit < 70) ThermalLimit = 70;
             if (ThermalLimit > 95) ThermalLimit = 95;
+            if (SkipUpdateVersion == null) SkipUpdateVersion = "";
+            if (SnoozeUntilTicks < 0) SnoozeUntilTicks = 0;
         }
 
         public void Save()
@@ -149,6 +160,8 @@ namespace Optimizer
                 sb.AppendLine("BoostForeground=" + (BoostForeground ? "true" : "false"));
                 sb.AppendLine("ThermalLimit=" + ThermalLimit.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("AutoUpdate=" + (AutoUpdate ? "true" : "false"));
+                sb.AppendLine("SkipUpdateVersion=" + (SkipUpdateVersion ?? ""));
+                sb.AppendLine("SnoozeUntilTicks=" + SnoozeUntilTicks.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("CrashGuard=" + (CrashGuard ? "true" : "false"));
                 sb.AppendLine("FirstRun=" + (FirstRun ? "true" : "false"));
                 sb.AppendLine("SnapshotValid=" + (SnapshotValid ? "true" : "false"));

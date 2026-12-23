@@ -608,6 +608,100 @@ namespace Optimizer
                 string exLog = CrashLog.FilePath;
                 Check("unhandled-exception log appended", File.Exists(exLog) && exLog.StartsWith(tmpDir, StringComparison.OrdinalIgnoreCase) && File.ReadAllText(exLog).Contains("self-test") && File.ReadAllText(exLog).Contains("probe"), exLog);
 
+                // ---- 14. richer update experience: release notes, skip this version, remind me later, history
+                string rtag, rurl, rsha, rnotes, rpage;
+                string richFeed = "{\"html_url\":\"https://github.com/x/y/releases/tag/v2.5.0\",\"tag_name\":\"v2.5.0\","
+                    + "\"body\":\"## Fixed\\n- Dead buttons\\n- **Bold** label and [a link](https://example.com)\\n\\n### Notes\\n```\\ncode block\\n```\\n---\\nDone\","
+                    + "\"assets\":[{\"name\":\"Optimizer.exe\",\"browser_download_url\":\"https://example.com/Optimizer.exe\"}]}";
+                bool richOk = UpdateService.ParseFeed(richFeed, out rtag, out rurl, out rsha, out rnotes, out rpage);
+                string richNotes = UpdateService.FormatNotes(rnotes);
+                Check("feed notes and release page parsed", richOk && rtag == "v2.5.0" && rurl == "https://example.com/Optimizer.exe" && rpage == "https://github.com/x/y/releases/tag/v2.5.0" && rnotes != null && rnotes.Contains("## Fixed") && rnotes.Contains("\n"), rpage ?? "");
+                Check("release notes cleaned for display", richNotes == "Fixed\n\u2022 Dead buttons\n\u2022 Bold label and a link\n\nNotes\ncode block\nDone", richNotes.Replace("\n", "\\n"));
+                Check("json string escapes decoded", UpdateService.UnescapeJson("a\\nb \\\"q\\\" \\u00b7 \\\\ \\/") == "a\nb \"q\" \u00b7 \\ /", UpdateService.UnescapeJson("a\\nb \\\"q\\\" \\u00b7 \\\\ \\/"));
+                Check("empty notes stay empty", UpdateService.FormatNotes("") == "" && UpdateService.FormatNotes(null) == "" && UpdateService.FormatNotes("   \n\n  ") == "", "");
+
+                Settings saved = Settings.Load(); // isolated settings file (Settings.OverridePath)
+                saved.AutoUpdate = true; saved.SkipUpdateVersion = ""; saved.SnoozeUntilTicks = 0; saved.Save();
+                UpdateService.UseSettings(saved);
+
+                UpdateService.SetReadyForTest("9.9.9", "- one change\n- another **change**", "https://example.com/r");
+                UpdateStatus ux = UpdateService.Snapshot();
+                Check("ready update carries cleaned notes", ux.Phase == UpdatePhase.Ready && ux.LatestVersion == "9.9.9" && ux.Notes == "\u2022 one change\n\u2022 another change" && !ux.Snoozed && ux.ReleaseUrl == "https://example.com/r", ux.Notes.Replace("\n", "\\n"));
+
+                UpdateService.RemindLater(24);
+                ux = UpdateService.Snapshot();
+                Check("remind me later hides a ready update", ux.Phase == UpdatePhase.Ready && ux.Snoozed && saved.SnoozeUntilTicks > DateTime.UtcNow.Ticks && Settings.Load().SnoozeUntilTicks == saved.SnoozeUntilTicks, ux.Phase + " snoozed=" + ux.Snoozed);
+                Check("an active snooze does not end on its own", !UpdateService.CheckSnooze() && UpdateService.Snapshot().Snoozed, "");
+                saved.SnoozeUntilTicks = DateTime.UtcNow.AddSeconds(-1).Ticks; saved.Save();
+                Check("snooze expiry brings the update back", UpdateService.CheckSnooze() && !UpdateService.Snapshot().Snoozed && saved.SnoozeUntilTicks == 0 && Settings.Load().SnoozeUntilTicks == 0, "ticks=" + saved.SnoozeUntilTicks);
+                UpdateService.RemindLater(24);
+                UpdateService.CancelSnooze();
+                Check("manual check ends a snooze early", !UpdateService.Snapshot().Snoozed && saved.SnoozeUntilTicks == 0, "");
+
+                Directory.CreateDirectory(updateDir);
+                File.WriteAllText(stagedPath, "x");
+                UpdateService.RemindLater(24);
+                UpdateService.SkipThisVersion();
+                ux = UpdateService.Snapshot();
+                Check("skip this version hides the update and remembers the version", ux.Phase == UpdatePhase.Idle && saved.SkipUpdateVersion == "9.9.9" && saved.SnoozeUntilTicks == 0 && Settings.Load().SkipUpdateVersion == "9.9.9" && !File.Exists(stagedPath), ux.Phase + " skip=" + saved.SkipUpdateVersion);
+                Check("skipped version is exposed to the UI", UpdateService.SkippedVersion == "9.9.9" && !UpdateService.IsSnoozedNow(), UpdateService.SkippedVersion);
+
+                // pending.ini keeps the notes on one line so the What's new panel still has them after a restart
+                UpdateService.WritePending(newerText, "\u2022 first\n\u2022 second", "https://example.com/r");
+                Check("pending info round-trips (version, from, notes, url)",
+                    UpdateService.ReadPendingVersion() == newerText && UpdateService.ReadPendingField("From") == UpdateService.CurrentVersionText &&
+                    UpdateService.ReadPendingField("Url") == "https://example.com/r" && UpdateService.ReadPendingField("Notes") == "\u2022 first\\n\u2022 second" &&
+                    File.ReadAllLines(UpdateService.PendingPath).Length == 5, UpdateService.ReadPendingField("Notes"));
+                UpdateService.DiscardStaged();
+
+                string oldFeed2 = Environment.GetEnvironmentVariable(UpdateService.FeedUrlEnv);
+                try
+                {
+                    using (MiniHttp server2 = new MiniHttp())
+                    {
+                        string base2 = "http://127.0.0.1:" + server2.Port + "/";
+                        server2.Add("/newer.json", "{\"tag_name\":\"" + newerTag + "\",\"body\":\"- note\",\"assets\":[{\"name\":\"Optimizer.exe\",\"browser_download_url\":\"" + base2 + "Optimizer.exe\"}]}");
+                        server2.Add("/Optimizer.exe", File.ReadAllBytes(Process.GetCurrentProcess().MainModule.FileName));
+                        Environment.SetEnvironmentVariable(UpdateService.FeedUrlEnv, base2 + "newer.json");
+                        saved.SkipUpdateVersion = newerText; saved.SnoozeUntilTicks = 0; saved.Save();
+                        UpdateStatus usk = UpdateService.CheckBlockingForTest(false);
+                        Check("automatic check stays quiet on a skipped version", usk.Phase == UpdatePhase.Idle && usk.Message == "" && usk.LatestVersion == newerText && usk.Notes == "\u2022 note" && !File.Exists(stagedPath) && server2.Downloads == 0 && saved.SkipUpdateVersion == newerText, usk.Phase + " | " + usk.Message + " | downloads=" + server2.Downloads);
+                        UpdateStatus usm = UpdateService.CheckBlockingForTest(true);
+                        Check("manual check clears the skip and offers the version again", UpdateService.SkippedVersion == "" && Settings.Load().SkipUpdateVersion == "" && usm.LatestVersion == newerText && usm.Notes == "\u2022 note" && server2.Downloads == 1, usm.Phase + " | " + usm.Message + " | downloads=" + server2.Downloads + " skip='" + UpdateService.SkippedVersion + "'");
+                    }
+                }
+                finally
+                {
+                    Environment.SetEnvironmentVariable(UpdateService.FeedUrlEnv, oldFeed2);
+                    UpdateService.DiscardStaged();
+                }
+
+                // update history: newest first, capped, written by the apply-update helper
+                UpdateHistory.Clear();
+                for (int i = 1; i <= UpdateHistory.MaxEntries + 5; i++) UpdateHistory.Add("1.5." + i, i > 1 ? "1.5." + (i - 1) : "");
+                List<UpdateHistoryEntry> hist = UpdateHistory.List();
+                Check("update history keeps newest first and is capped",
+                    hist.Count == UpdateHistory.MaxEntries && hist[0].Version == "1.5." + (UpdateHistory.MaxEntries + 5) && hist[0].From == "1.5." + (UpdateHistory.MaxEntries + 4) &&
+                    hist[hist.Count - 1].Version == "1.5.6" && hist[0].When.Length == 16, hist.Count + " first=" + hist[0].Version + " last=" + hist[hist.Count - 1].Version + " when=" + hist[0].When);
+                Check("update history lives in the isolated data folder", UpdateHistory.FilePath.StartsWith(tmpDir, StringComparison.OrdinalIgnoreCase), UpdateHistory.FilePath);
+                Check("update history ignores junk versions", !UpdateHistory.Add("", "1.0.0") && !UpdateHistory.Add("   ", ""), "");
+                UpdateHistory.Clear();
+                Check("update history clear empties the list", UpdateHistory.List().Count == 0, "");
+
+                string helperDir2 = Path.Combine(tmpDir, "helper2");
+                Directory.CreateDirectory(helperDir2);
+                string target2 = Path.Combine(helperDir2, "Optimizer.exe");
+                File.WriteAllText(target2, "old exe placeholder");
+                Directory.CreateDirectory(updateDir);
+                File.WriteAllText(UpdateService.PendingPath, "Version=" + newerText + "\nFrom=1.0.0\n");
+                Program.ApplyUpdateHelper(999999, target2, false);
+                List<UpdateHistoryEntry> hist2 = UpdateHistory.List();
+                Check("apply-update helper records the installed version",
+                    hist2.Count == 1 && hist2[0].Version == newerText && hist2[0].From == "1.0.0" && hist2[0].When.Length == 16,
+                    hist2.Count == 0 ? "empty" : hist2[0].Version + " from " + hist2[0].From);
+                UpdateService.Abandon();
+                UpdateHistory.Clear();
+
                 // leave nothing behind
                 eng.SetCrashGuard(true);
                 eng.SetProfiles(new List<AppProfile>());
@@ -667,6 +761,10 @@ namespace Optimizer
 
             public int Port { get { return ((IPEndPoint)listener.LocalEndpoint).Port; } }
 
+            int downloads;
+            /// <summary>How many times /Optimizer.exe was requested (lets tests prove a skipped update is not fetched).</summary>
+            public int Downloads { get { return downloads; } }
+
             public MiniHttp()
             {
                 listener = new TcpListener(IPAddress.Loopback, 0);
@@ -720,6 +818,7 @@ namespace Optimizer
                 int sp1 = req.IndexOf(' ');
                 int sp2 = sp1 >= 0 ? req.IndexOf(' ', sp1 + 1) : -1;
                 string path = (sp1 >= 0 && sp2 > sp1) ? req.Substring(sp1 + 1, sp2 - sp1 - 1) : "/";
+                if (string.Equals(path, "/Optimizer.exe", StringComparison.OrdinalIgnoreCase)) Interlocked.Increment(ref downloads);
                 byte[] body = null;
                 lock (routes) routes.TryGetValue(path, out body);
                 string status = body != null ? "200 OK" : "404 Not Found";

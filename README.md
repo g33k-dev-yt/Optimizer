@@ -121,19 +121,21 @@ only reacts to sustained, extreme readings.
 ## Auto-update
 
 Optimizer keeps itself current. A few seconds after launch (and then every 6 hours) it asks GitHub
-Releases for the latest version, compares it with the version built into the exe (`v1.4.1` next to
+Releases for the latest version, compares it with the version built into the exe (`v1.5.0` next to
 the logo), and if a newer one exists it downloads `Optimizer.exe` into
 `%APPDATA%\Optimizer\update\` in the background.
 
-- The title-bar pill shows progress: **DOWNLOADING v1.4.1 · 42%** → **UPDATE v1.4.1 READY** with a
+- The title-bar pill shows progress: **DOWNLOADING v1.5.0 · 42%** → **UPDATE v1.5.0 READY** with a
   **Restart & update** button. Clicking it restarts Optimizer on the new version right away.
 - You can ignore it: a downloaded update is installed **silently when you exit** (via ✕ or the tray
   menu) and the new version is used the next time Optimizer starts. A tray notification appears once
-  when an update becomes ready, and the tray tooltip shows `· update 1.4.1 ready`.
+  when an update becomes ready, and the tray tooltip shows `· update 1.5.0 ready`.
+- **What's new panel**: click the update pill (or the **WHAT'S NEW** link on it) to open a small panel under the pill with the release notes from the GitHub release and three choices: **Restart & update**, **Remind me later** and **Skip this version**. **Remind me later** hides the pill and the tray tip for 24 hours; the downloaded update stays on disk but is *not* installed when you exit. **Skip this version** deletes the staged download and stops automatic checks from offering that release again (a newer release is offered as usual). Checking by hand (clicking the version label or tray · Check for updates) clears a skip and ends a snooze, so the release is offered again. Both choices are saved in `settings.ini` (`SkipUpdateVersion`, `SnoozeUntilTicks`).
+- **Update history**: right-click the version label, use the tray menu · **Update history**, or the **UPDATE HISTORY** link in the What's new panel. The dialog lists every version Optimizer installed over the exe, with the date and the version it replaced (`%APPDATA%\Optimizer\update-history.ini`, newest first, last 20 installs). The notes and release page are kept in `update\pending.ini`, so the What's new panel still has them after a restart before the update is installed.
 - Every download is verified before it is accepted: SHA-256 checksum against the release's
   `Optimizer.exe.sha256` asset (when present), the exe must report product name `Optimizer` and a
   file version at least as new as the release tag. Anything else is discarded and never run.
-- Click the version label (`v1.4.1`) or tray menu → **Check for updates** to check manually; the
+- Click the version label (`v1.5.0`) or tray menu → **Check for updates** to check manually; the
   pill briefly shows **UP TO DATE** or **UPDATE CHECK FAILED** (network down, no release published
   yet), and hovering the pill repeats the status message.
 - Switch **Auto-update** off in the footer to stop automatic checks entirely: an in-flight download
@@ -147,12 +149,16 @@ the logo), and if a newer one exists it downloads `Optimizer.exe` into
   target (with retries) and optionally launches it. The helper is started by Optimizer, so it
   inherits admin rights and causes no extra UAC prompt.
 
+![What's new panel under the update pill](docs/screenshot-update-panel.png)
+
+![Update history dialog](docs/screenshot-update-history.png)
+
 ### Publishing a new version
 
 One command does everything (bump, build, checksum, commit, tag, push, GitHub release):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\release.ps1 -Version 1.4.1 -Notes "What's new in 1.4.1"
+powershell -ExecutionPolicy Bypass -File .\tools\release.ps1 -Version 1.5.0 -Notes "What's new in 1.5.0"
 ```
 
 It needs `gh` logged in (`gh auth status`), `git`, and push access to `g33k-dev-yt/Optimizer`.
@@ -162,12 +168,12 @@ Check for updates), download it, and install it on next exit or via **Restart & 
 Manual equivalent:
 
 1. Bump the version in `src\AssemblyInfo.cs` (`AssemblyVersion` / `AssemblyFileVersion` /
-   `AssemblyInformationalVersion`, e.g. `1.4.1`).
+   `AssemblyInformationalVersion`, e.g. `1.5.0`).
 2. Build: `powershell -ExecutionPolicy Bypass -File .\build.ps1` → `Optimizer.exe`.
 3. Create the checksum file: `(Get-FileHash .\Optimizer.exe -Algorithm SHA256).Hash.ToLower() + "  Optimizer.exe" | Set-Content Optimizer.exe.sha256 -NoNewline -Encoding ascii`.
-4. Publish a GitHub release on `g33k-dev-yt/Optimizer` with tag `v1.4.1` and upload **both**
-   `Optimizer.exe` and `Optimizer.exe.sha256` as release assets (e.g. `gh release create v1.4.1
-   .\Optimizer.exe .\Optimizer.exe.sha256 --repo g33k-dev-yt/Optimizer --title "Optimizer 1.4.1"`).
+4. Publish a GitHub release on `g33k-dev-yt/Optimizer` with tag `v1.5.0` and upload **both**
+   `Optimizer.exe` and `Optimizer.exe.sha256` as release assets (e.g. `gh release create v1.5.0
+   .\Optimizer.exe .\Optimizer.exe.sha256 --repo g33k-dev-yt/Optimizer --title "Optimizer 1.5.0"`).
 
 The feed is `https://api.github.com/repos/g33k-dev-yt/Optimizer/releases/latest`; the updater looks
 for assets literally named `Optimizer.exe` and `Optimizer.exe.sha256`. Set the environment variable
@@ -185,7 +191,7 @@ for assets literally named `Optimizer.exe` and `Optimizer.exe.sha256`. Set the e
   app. Switching the toggle off deletes the task.
 - **Lives in the tray** — the title-bar **–** button hides the window to the tray and boosting
   continues; double-click the tray icon to reopen, right-click for quick actions (Boost on/off,
-  Safe/Turbo, Restore Windows defaults, Check for updates, Exit). The title-bar **✕** button exits Optimizer completely
+  Safe/Turbo, Restore Windows defaults, Check for updates, Update history, Exit). The title-bar **✕** button exits Optimizer completely
   (restoring your Windows settings), just like the tray menu's **Exit**.
 - **Single instance** — launching `Optimizer.exe` again just brings the existing window to the front.
 - **Exit restores everything** — power plan, CPU limits, registry tweaks and priorities go back
@@ -253,6 +259,8 @@ extended-letter transliteration in PDF text, the exception log, and the Turbo pl
 reused power scheme without creating extra copies. The test deletes its temporary data directory
 and any power scheme copy it created.
 
+Section 14 covers 1.5.0: reading the release notes and release page URL from the GitHub feed, JSON string-escape decoding, the plain-text notes clean-up (headings, bullets, bold, links, code fences, horizontal rules), skip this version (automatic check stays quiet and downloads nothing, manual check clears the skip and offers the release again), remind me later (a ready update is hidden and is not installed on exit, snooze expiry brings it back, manual check ends it early), the `pending.ini` round-trip (version, replaced version, one-line notes, release URL), and update history (newest first, capped at 20, junk rejected, clear, and the `--apply-update` helper recording the installed version).
+
 ### Debug tracing
 
 Set the environment variable `OPTIMIZER_DEBUG=1` before launching to append a trace to
@@ -263,17 +271,19 @@ Set the environment variable `OPTIMIZER_DEBUG=1` before launching to append a tr
 ```
 Optimizer\
   Optimizer.exe         compiled app
-  ROADMAP.md            planned releases (1.4.0 and 1.4.1 shipped, next: 1.5.0)
+  ROADMAP.md            planned releases (1.4.0, 1.4.1 and 1.5.0 shipped, next: 1.6.0)
   build.ps1             one-command build
   app.manifest          PerMonitorV2 DPI aware, requireAdministrator
   assets\icon.ico       app + tray icon (generated)
   docs\screenshot-safe.png         main window with the preset bar
   docs\screenshot-new-preset.png   "New preset" dialog
   docs\screenshot-profiles.png     "App profiles" dialog
+  docs\screenshot-update-panel.png  "What's new" panel under the update pill
+  docs\screenshot-update-history.png  "Update history" dialog
   tools\make-icon.ps1   icon generator (System.Drawing)
   tools\release.ps1     one-command release: bump version, build, checksum, tag, push, gh release
   src\
-    AssemblyInfo.cs     product name + version (1.4.1) used by the updater
+    AssemblyInfo.cs     product name + version (1.5.0) used by the updater
     Native.cs           P/Invoke (process priority, timer, CPU/memory sampling)
     Settings.cs         settings.ini + snapshot of original system values
     Presets.cs          Preset model, built-in presets, custom preset store (presets.ini)
@@ -282,12 +292,14 @@ Optimizer\
     BoostEngine.cs      all tweaks: power plans, priority, Game Mode/DVR, timer, thermal guard, app profiles, crash guard, restore, ApplyPreset
     CrashGuard.cs       risk detector, system sampler, process snapshots, CPU cap, CrashLog
     CrashReport.cs      incident model, crashguard\incident-* store, hand-written PDF report builder
-    UpdateService.cs    GitHub Releases check, verified download, staged update, apply helper launch
+    UpdateService.cs    GitHub Releases check (notes from the feed), verified download, staged update, skip/snooze, apply helper launch
     Ui.cs               palette, glass card, toggle switch, mode segment, preset chip, buttons
     PresetDialog.cs     create / edit preset dialog
     ProfilesDialog.cs   app profiles manager dialog
     ReportsDialog.cs    crash reports list dialog
-    MainWindow.cs       liquid-glass window with preset bar, update pill, crash guard card, footer toggles (built in code)
+    UpdateHistory.cs    installed-update history store (update-history.ini)
+    UpdateHistoryDialog.cs  "Update history" dialog
+    MainWindow.cs       liquid-glass window with preset bar, update pill + What's new panel, crash guard card, footer toggles (built in code)
     Program.cs          single instance, tray icon, autostart, --apply-update helper, global exception logging, shutdown restore
     SelfTest.cs         headless engine + updater + crash guard verification (--selftest <log>)
     Diag.cs             opt-in trace log

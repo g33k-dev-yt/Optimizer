@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -701,6 +702,109 @@ namespace Optimizer
                     hist2.Count == 0 ? "empty" : hist2[0].Version + " from " + hist2[0].From);
                 UpdateService.Abandon();
                 UpdateHistory.Clear();
+
+                // ---- 15. auto rules, one-key hotkey and the new settings
+                int hm;
+                Check("auto rule time parsing accepts 24h forms and rejects junk",
+                    AutoRules.TryParseTime("18:00", out hm) && hm == 1080
+                    && AutoRules.TryParseTime("7:05", out hm) && hm == 425
+                    && AutoRules.TryParseTime("2300", out hm) && hm == 1380
+                    && AutoRules.TryParseTime("00:00", out hm) && hm == 0
+                    && !AutoRules.TryParseTime("24:00", out hm) && !AutoRules.TryParseTime("12:60", out hm)
+                    && !AutoRules.TryParseTime("abc", out hm) && !AutoRules.TryParseTime("", out hm) && !AutoRules.TryParseTime(null, out hm), "");
+
+                List<ScheduleWindow> sched = AutoRules.ParseSchedule("18:00-23:00|Gaming;23:00-07:00|Quiet;junk;10:00-10:00|X;25:00-26:00|Bad;08:00-09:00|;08:00-09:00|No|Bar;09:00-10:00|A\\;B");
+                Check("schedule parsing keeps good windows and skips junk",
+                    sched.Count == 4 && sched[0].Start == 1080 && sched[0].End == 1380 && sched[0].Preset == "Gaming"
+                    && sched[1].CrossesMidnight && sched[1].Preset == "Quiet" && sched[2].Preset == "No|Bar" && sched[3].Preset == "A;B",
+                    sched.Count + " windows");
+                ScheduleWindow w0 = sched[0], w1 = sched[1];
+                Check("schedule windows include the start minute and exclude the end minute",
+                    w0.Contains(18 * 60) && w0.Contains(22 * 60 + 59) && !w0.Contains(23 * 60) && !w0.Contains(17 * 60 + 59), "");
+                Check("overnight window wraps past midnight",
+                    w1.Contains(23 * 60) && w1.Contains(23 * 60 + 59) && w1.Contains(0) && w1.Contains(6 * 60 + 59) && !w1.Contains(7 * 60) && !w1.Contains(22 * 60 + 59), "");
+                Check("schedule format round-trips including escaped names",
+                    AutoRules.ParseSchedule(AutoRules.FormatSchedule(sched)).Count == 4
+                    && AutoRules.FormatSchedule(sched).StartsWith("18:00-23:00|Gaming;23:00-07:00|Quiet;")
+                    && AutoRules.ParseSchedule("8:00-9:00|P").Count == 1 && AutoRules.ParseSchedule("8:00-9:00|P")[0].Start == 480, AutoRules.FormatSchedule(sched));
+                Check("schedule is capped at the window limit",
+                    AutoRules.ParseSchedule(string.Join(";", System.Linq.Enumerable.Repeat("01:00-02:00|P", 25).ToArray())).Count == AutoRules.MaxWindows, "");
+
+                string rr;
+                string pickB = AutoRules.ActivePresetAt("18:00-23:00|Gaming;23:00-07:00|Quiet", "Everyday", "Creative", 10 * 60, true, out rr);
+                Check("on battery picks the battery preset", pickB == "Everyday" && rr == AutoRules.ReasonBattery, pickB + " / " + rr);
+                string pickA = AutoRules.ActivePresetAt("18:00-23:00|Gaming;23:00-07:00|Quiet", "Everyday", "Creative", 10 * 60, false, out rr);
+                Check("on AC picks the AC preset", pickA == "Creative" && rr == AutoRules.ReasonAc, pickA + " / " + rr);
+                string pickW = AutoRules.ActivePresetAt("18:00-23:00|Gaming;23:00-07:00|Quiet", "Everyday", "Creative", 19 * 60, true, out rr);
+                Check("a time window beats the power-source rule", pickW == "Gaming" && rr.StartsWith("Time window"), pickW + " / " + rr);
+                string pickN = AutoRules.ActivePresetAt("18:00-23:00|Gaming;23:00-07:00|Quiet", "Everyday", "Creative", 2 * 60, false, out rr);
+                Check("overnight window applies after midnight", pickN == "Quiet" && rr.StartsWith("Time window"), pickN + " / " + rr);
+                string pickNone = AutoRules.ActivePresetAt("", "", "Creative", 10 * 60, true, out rr);
+                Check("no battery preset and no window means no change", pickNone == "" && rr == "", pickNone);
+                Check("auto rule summary reads naturally", AutoRules.Describe(AutoRules.ReasonBattery, "Quiet") == "On battery \u2192 Quiet" && AutoRules.Describe("", "") == "no rule matches", AutoRules.Describe(AutoRules.ReasonBattery, "Quiet"));
+
+                Settings ruleSet = new Settings();
+                ruleSet.AutoRules = false;
+                ruleSet.RuleSchedule = "18:00-23:00|Gaming";
+                ruleSet.RuleBattery = "Everyday"; ruleSet.RuleAc = "Creative";
+                Check("auto rules do nothing while switched off", AutoRules.ActivePreset(ruleSet, true, new DateTime(2026, 1, 1, 19, 0, 0), out rr) == "", "");
+                ruleSet.AutoRules = true;
+                Check("auto rules apply once switched on", AutoRules.ActivePreset(ruleSet, true, new DateTime(2026, 1, 1, 19, 0, 0), out rr) == "Gaming"
+                    && AutoRules.ActivePreset(ruleSet, true, new DateTime(2026, 1, 1, 12, 0, 0), out rr) == "Everyday", rr);
+
+                Check("hotkey key names",
+                    Hotkeys.KeyName(0x13) == "Pause" && Hotkeys.KeyName(0x91) == "Scroll Lock" && Hotkeys.KeyName(0x78) == "F9"
+                    && Hotkeys.KeyName(0x87) == "F24" && Hotkeys.KeyName(0x41) == "A", Hotkeys.KeyName(0x13));
+                Check("safe keys accepted, typing and lock keys refused",
+                    Hotkeys.IsSafeKey(0x78) && Hotkeys.IsSafeKey(0x13) && Hotkeys.IsSafeKey(0x91) && Hotkeys.IsSafeKey(0x2C)
+                    && !Hotkeys.IsSafeKey(0x41) && !Hotkeys.IsSafeKey(0x14) && !Hotkeys.IsSafeKey(0x90) && !Hotkeys.IsSafeKey(0x5B)
+                    && Hotkeys.RejectReason(0x13) == "" && Hotkeys.RejectReason(0x41).Length > 20 && Hotkeys.RejectReason(0x11).Contains("modifier")
+                    && Hotkeys.RejectReason(0x14).Contains("Lock"), Hotkeys.RejectReason(0x41));
+                Check("hotkey actions and summary",
+                    Hotkeys.CleanAction("bogus") == Hotkeys.ActionToggle && Hotkeys.CleanAction("window") == Hotkeys.ActionWindow
+                    && Hotkeys.ActionLabel("preset") == "Next preset" && Hotkeys.Summary(0x13, "toggle") == "Pause \u00b7 Toggle boost on / off"
+                    && Hotkeys.Summary(0, "toggle") == "No key chosen", Hotkeys.Summary(0x13, "toggle"));
+                Hotkeys.ResetRepeat();
+                Check("held hotkey key is treated as a repeat",
+                    !Hotkeys.IsRepeat(10000) && Hotkeys.IsRepeat(10050) && !Hotkeys.IsRepeat(10410), "");
+                Hotkeys.ResetRepeat();
+
+                // real RegisterHotKey: F24 is never used by Windows, so it is a safe probe key
+                System.Windows.Forms.Form hotForm = new System.Windows.Forms.Form();
+                IntPtr probeHwnd = hotForm.Handle;
+                bool reg1 = Hotkeys.TryRegister(probeHwnd, 0x87);
+                bool regDup = Hotkeys.TryRegisterEx(probeHwnd, Hotkeys.Id + 1, 0x87);
+                Hotkeys.Unregister(probeHwnd);
+                bool regAfter = Hotkeys.TryRegister(probeHwnd, 0x87);
+                Hotkeys.Unregister(probeHwnd);
+                Check("real hotkey registration succeeds and a duplicate is refused", reg1 && !regDup && regAfter, "first=" + reg1 + " dup=" + regDup + " after=" + regAfter);
+
+                int pickedKey = Hotkeys.PickFreeKey(probeHwnd);
+                bool pickTaken = pickedKey > 0 && !Hotkeys.TryRegisterEx(probeHwnd, Hotkeys.Id + 2, pickedKey);
+                Hotkeys.Unregister(probeHwnd);
+                int pickFree = Hotkeys.PickFreeKey(probeHwnd);
+                Hotkeys.Unregister(probeHwnd);
+                Check("smart auto-pick chooses the first free safe key",
+                    pickedKey > 0 && Hotkeys.IsSafeKey(pickedKey) && pickTaken && pickFree > 0 && Hotkeys.IsSafeKey(pickFree),
+                    "picked " + Hotkeys.KeyName(pickedKey) + " / " + Hotkeys.KeyName(pickFree));
+                try { hotForm.Dispose(); } catch { }
+
+                Settings hs = new Settings();
+                hs.AutoRules = true; hs.RuleBattery = "Quiet"; hs.RuleAc = ""; hs.RuleSchedule = "18:00-23:00|Gaming;23:00-07:00|Quiet";
+                hs.HotkeyEnabled = true; hs.HotkeyKey = 0x91; hs.HotkeyAction = "preset";
+                hs.Save();
+                Settings hs2 = Settings.Load();
+                Check("new settings survive a save and load round trip",
+                    hs2.AutoRules && hs2.RuleBattery == "Quiet" && hs2.RuleAc == "" && hs2.RuleSchedule == hs.RuleSchedule
+                    && hs2.HotkeyEnabled && hs2.HotkeyKey == 0x91 && hs2.HotkeyAction == "preset",
+                    hs2.RuleSchedule + " / " + hs2.HotkeyKey + " / " + hs2.HotkeyAction);
+                File.WriteAllText(Settings.FilePath, "HotkeyAction=nonsense\nHotkeyKey=999\nRuleBattery=\nRuleAc=\nRuleSchedule=\nAutoRules=maybe\nHotkeyEnabled=maybe\n");
+                Settings hs3 = Settings.Load();
+                Check("junk settings are sanitised on load",
+                    hs3.HotkeyAction == Hotkeys.ActionToggle && hs3.HotkeyKey == 0 && hs3.RuleBattery == "" && hs3.RuleAc == "" && hs3.RuleSchedule == ""
+                    && !hs3.HotkeyEnabled && hs3.AutoRules == false,
+                    hs3.HotkeyAction + " / " + hs3.HotkeyKey);
+                hs3.Save();
 
                 // leave nothing behind
                 eng.SetCrashGuard(true);

@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
@@ -30,8 +31,16 @@ namespace Optimizer
         TextBlock statusPillText;
 
         ModeSegment modeSeg;
-        ToggleSwitch masterSwitch, thermalSwitch, autostartSwitch, gameSwitch, fgSwitch, crashSwitch;
+        ToggleSwitch masterSwitch, thermalSwitch, gameSwitch, fgSwitch, crashSwitch;
         GlassButton restoreBtn, elevateBtn, reportsBtn;
+        // 1.6.0: auto rules + global hotkey + close-button menu
+        bool autoRuleEvaluated;
+        string autoRuleKey = "";
+        IntPtr hwnd;
+        bool hotkeyHooked;
+        Popup closeMenu;
+        Border titleCloseBtn;
+        DateTime closeMenuAt = DateTime.MinValue;
         TextBlock titleText, subText, masterStatus, lastAppliedText, noticeText;
         TextBlock tempValue, tempStatus, tempLimitText, tempNoteText;
         TextBlock cpuValue, memValue, tempMetricValue, memSub;
@@ -73,7 +82,6 @@ namespace Optimizer
         TextBlock updatePillText;
         TextBlock updateWhatLink;
         GlassButton updateBtn;
-        ToggleSwitch autoUpdateSwitch;
         TextBlock versionLink;
         DateTime updateTransientAt = DateTime.MinValue;
         Color curAccent = Palette.Mint, curAccentDeep = Palette.MintDeep;
@@ -111,6 +119,7 @@ namespace Optimizer
 
             BuildUi();
             BuildUpdatePopup();
+            BuildCloseMenu();
 
             Closing += OnClosing;
             Loaded += OnLoaded;
@@ -597,9 +606,16 @@ namespace Optimizer
             minBtn.Name = "TitleMin";
             wins.Children.Add(minBtn);
 
-            Border closeBtn = TitleButton("\u2715", "Exit Optimizer \u2014 restores your Windows settings", true, delegate { Program.ExitApp(); });
+            // left click hides to the tray like minimise; a right click opens the menu that really exits
+            Border closeBtn = TitleButton("\u2715", "Hides to the tray \u2014 boosting continues. Right-click to exit Optimizer.", false, delegate { HideToTray(); });
             closeBtn.Name = "TitleClose";
             closeBtn.Margin = new Thickness(6, 0, 0, 0);
+            titleCloseBtn = closeBtn;
+            closeBtn.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                OpenCloseMenu(closeBtn);
+            };
             wins.Children.Add(closeBtn);
 
             // Drag the window only when the press starts on empty title-bar space. Buttons, the update pill
@@ -655,6 +671,97 @@ namespace Optimizer
             b.LostMouseCapture += delegate { if (down) { down = false; paint(); } };
             paint();
             return b;
+        }
+
+        // ---- right-click menu on the title-bar close button
+
+        void BuildCloseMenu()
+        {
+            closeMenu = new Popup();
+            closeMenu.Placement = PlacementMode.Bottom;
+            closeMenu.AllowsTransparency = true;
+            closeMenu.StaysOpen = false;
+            closeMenu.PopupAnimation = PopupAnimation.None;
+            closeMenu.VerticalOffset = 6;
+            closeMenu.HorizontalOffset = -150;
+            closeMenu.Closed += delegate { closeMenuAt = DateTime.Now; };
+
+            Border card = new Border();
+            card.Margin = new Thickness(10);
+            card.Width = 190;
+            card.CornerRadius = new CornerRadius(12);
+            card.Background = Palette.B(Palette.BgTop);
+            card.BorderBrush = Palette.A(Colors.White, 0.16);
+            card.BorderThickness = new Thickness(1);
+            DropShadowEffect shadow = new DropShadowEffect();
+            shadow.BlurRadius = 18; shadow.ShadowDepth = 0; shadow.Opacity = 0.55; shadow.Color = Colors.Black;
+            card.Effect = shadow;
+
+            StackPanel list = new StackPanel();
+            list.Margin = new Thickness(6);
+            card.Child = list;
+
+            StackPanel exitText = new StackPanel();
+            exitText.Children.Add(Ui.Txt("Exit Optimizer", 12.5, Palette.Danger, FontWeights.SemiBold, Palette.Sans));
+            TextBlock exitSub = Ui.Wrap(Ui.Txt("Restores your Windows settings and quits", 10.5, Palette.Muted, FontWeights.Normal, Palette.Sans));
+            exitSub.Margin = new Thickness(0, 1, 0, 0);
+            exitText.Children.Add(exitSub);
+            list.Children.Add(CloseMenuItem(exitText, Palette.Danger, delegate
+            {
+                closeMenu.IsOpen = false;
+                Program.ExitApp();
+            }));
+
+            Border line = new Border();
+            line.Height = 1;
+            line.Margin = new Thickness(4, 4, 4, 4);
+            line.Background = Palette.A(Colors.White, 0.08);
+            list.Children.Add(line);
+
+            StackPanel hideText = new StackPanel();
+            hideText.Children.Add(Ui.Txt("Hide to the tray", 12.5, Palette.Ink, FontWeights.Normal, Palette.Sans));
+            TextBlock hideSub = Ui.Wrap(Ui.Txt("Keep boosting in the background", 10.5, Palette.Muted, FontWeights.Normal, Palette.Sans));
+            hideSub.Margin = new Thickness(0, 1, 0, 0);
+            hideText.Children.Add(hideSub);
+            list.Children.Add(CloseMenuItem(hideText, Palette.Mint, delegate
+            {
+                closeMenu.IsOpen = false;
+                HideToTray();
+            }));
+
+            closeMenu.Child = card;
+        }
+
+        static Border CloseMenuItem(UIElement content, Color hoverAccent, Action onClick)
+        {
+            Border item = new Border();
+            item.CornerRadius = new CornerRadius(8);
+            item.Padding = new Thickness(10, 7, 12, 7);
+            item.Cursor = Cursors.Hand;
+            item.Background = Brushes.Transparent;
+            item.Child = content;
+            item.MouseEnter += delegate { item.Background = Palette.A(hoverAccent, 0.14); };
+            item.MouseLeave += delegate { item.Background = Brushes.Transparent; };
+            item.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (onClick != null) onClick();
+            };
+            return item;
+        }
+
+        void OpenCloseMenu(FrameworkElement anchor)
+        {
+            if (closeMenu == null) return;
+            // a right-click while the menu is just closing must not reopen it straight away
+            if ((DateTime.Now - closeMenuAt).TotalMilliseconds < 250) return;
+            try
+            {
+                if (updatePopup != null) updatePopup.IsOpen = false;
+                closeMenu.PlacementTarget = anchor;
+                closeMenu.IsOpen = true;
+            }
+            catch { }
         }
 
         // ============================================================ left column
@@ -1011,44 +1118,19 @@ namespace Optimizer
             leftRow.VerticalAlignment = VerticalAlignment.Center;
             f.Children.Add(leftRow);
 
-            autostartSwitch = new ToggleSwitch(40, 22, Palette.Mint, Palette.MintDeep);
-            autostartSwitch.VerticalAlignment = VerticalAlignment.Center;
-            ToolTipService.SetToolTip(autostartSwitch, "Starts Optimizer elevated and minimised to the tray when you sign in to Windows (Task Scheduler logon task \u2014 no UAC prompt)");
-            autostartSwitch.Toggled += delegate(bool on)
-            {
-                settings.Autostart = on;
-                Program.ApplyAutostartSetting(on);
-                settings.Save();
-            };
-            leftRow.Children.Add(autostartSwitch);
-
-            TextBlock al = Ui.Txt("Start with Windows", 12.5, Palette.Muted, FontWeights.Normal, Palette.Sans);
-            al.Margin = new Thickness(10, 0, 0, 0);
-            al.VerticalAlignment = VerticalAlignment.Center;
-            leftRow.Children.Add(al);
-
-            autoUpdateSwitch = new ToggleSwitch(40, 22, Palette.Mint, Palette.MintDeep);
-            autoUpdateSwitch.VerticalAlignment = VerticalAlignment.Center;
-            autoUpdateSwitch.Margin = new Thickness(22, 0, 0, 0);
-            ToolTipService.SetToolTip(autoUpdateSwitch, "Checks GitHub for new Optimizer versions, downloads them in the background and installs them on exit or on demand");
-            autoUpdateSwitch.Toggled += delegate(bool on)
-            {
-                settings.AutoUpdate = on;
-                settings.Save();
-                if (on) UpdateService.CheckAndDownload(false);
-                else UpdateService.Abandon(); // switches off auto-update: drop any downloaded update too
-            };
-            leftRow.Children.Add(autoUpdateSwitch);
-
-            TextBlock aul = Ui.Txt("Auto-update", 12.5, Palette.Muted, FontWeights.Normal, Palette.Sans);
-            aul.Margin = new Thickness(10, 0, 0, 0);
-            aul.VerticalAlignment = VerticalAlignment.Center;
-            leftRow.Children.Add(aul);
+            // every preference (Start with Windows, Auto-update, Crash guard, auto rules, hotkey) lives in Settings
+            GlassButton settingsBtn = new GlassButton("Settings", false, Palette.Mint, 30);
+            settingsBtn.CornerRadius = new CornerRadius(15);
+            settingsBtn.Padding = new Thickness(12, 0, 12, 0);
+            settingsBtn.VerticalAlignment = VerticalAlignment.Center;
+            ToolTipService.SetToolTip(settingsBtn, "Auto rules, the one-key hotkey, Start with Windows, Auto-update and Crash guard");
+            settingsBtn.Clicked += delegate { OpenSettingsDialog(); };
+            leftRow.Children.Add(settingsBtn);
 
             reportsBtn = new GlassButton("Crash reports", false, Palette.Mint, 30);
             reportsBtn.CornerRadius = new CornerRadius(15);
             reportsBtn.Padding = new Thickness(12, 0, 12, 0);
-            reportsBtn.Margin = new Thickness(20, 0, 0, 0);
+            reportsBtn.Margin = new Thickness(8, 0, 0, 0);
             reportsBtn.VerticalAlignment = VerticalAlignment.Center;
             ToolTipService.SetToolTip(reportsBtn, "Open the reports the Crash Guard wrote \u2014 each one is a PDF you can give to a repair shop");
             reportsBtn.Clicked += delegate { OpenReportsDialog(); };
@@ -1060,7 +1142,7 @@ namespace Optimizer
             f.Children.Add(rightRow);
             Grid.SetColumn(rightRow, 2);
 
-            TextBlock hint = Ui.Mono("\u2013 hides to tray", 10, Palette.Dim, FontWeights.Normal);
+            TextBlock hint = Ui.Mono("\u2013 hides to tray \u00B7 right-click \u2715 to exit", 10, Palette.Dim, FontWeights.Normal);
             hint.Margin = new Thickness(0, 0, 14, 0);
             hint.VerticalAlignment = VerticalAlignment.Center;
             rightRow.Children.Add(hint);
@@ -1360,6 +1442,19 @@ namespace Optimizer
 
         void OnLoaded(object sender, RoutedEventArgs e)
         {
+            // hook the window for the global hotkey and register it if it is switched on
+            try
+            {
+                if (!hotkeyHooked)
+                {
+                    hwnd = new WindowInteropHelper(this).Handle;
+                    HwndSource src = HwndSource.FromHwnd(hwnd);
+                    if (src != null) src.AddHook(WndProc);
+                    hotkeyHooked = true;
+                }
+                ApplyHotkeySetting();
+            }
+            catch (Exception ex) { CrashLog.Write("hotkey hook", ex); }
             // apply the saved profile in the background (never blocks the first frame)
             RunEngine(settings.Enabled ? "Applying profile\u2026" : null, null);
             RefreshUi();
@@ -1422,6 +1517,7 @@ namespace Optimizer
                 engine.ObserveSystem(sample);
 
                 engine.TickForeground();
+                EvaluateAutoRules();
                 RefreshUi();
 
                 if (lastState != null && lastState.CrashIncidentCount > lastIncidentCount)
@@ -1485,7 +1581,219 @@ namespace Optimizer
             allowClose = true;
             timer.Stop();
             try { if (updatePopup != null) updatePopup.IsOpen = false; } catch { }
+            try { if (closeMenu != null) closeMenu.IsOpen = false; } catch { }
             try { UpdateService.Changed -= OnUpdateChanged; } catch { }
+            UnhookHotkey();
+        }
+
+        void UnhookHotkey()
+        {
+            try
+            {
+                Hotkeys.Unregister(hwnd);
+                if (hotkeyHooked && hwnd != IntPtr.Zero)
+                {
+                    HwndSource src = HwndSource.FromHwnd(hwnd);
+                    if (src != null) src.RemoveHook(WndProc);
+                }
+            }
+            catch { }
+            hotkeyHooked = false;
+        }
+
+        // ============================================================ 1.6.0: settings, auto rules, hotkey
+
+        void OpenSettingsDialog()
+        {
+            if (busy) return;
+            List<Preset> all = new List<Preset>();
+            all.AddRange(PresetStore.BuiltIns());
+            all.AddRange(customPresets);
+            SettingsDialog dlg = new SettingsDialog(settings, engine, all, OnSettingsChangedFromDialog);
+            dlg.Owner = this;
+            dlg.ShowDialog();
+            RefreshUi();
+            Program.UpdateTray();
+        }
+
+        /// <summary>Called by the Settings dialog after every change: applies side effects and returns a hotkey status line.</summary>
+        string OnSettingsChangedFromDialog()
+        {
+            autoRuleEvaluated = false;
+            autoRuleKey = "";
+            string status = ApplyHotkeySetting();
+            RefreshUi();
+            Program.UpdateTray();
+            return status;
+        }
+
+        /// <summary>
+        /// Registers (or drops) the global hotkey to match the settings. Smart about the key: an empty or
+        /// unsafe choice is replaced by the first free key; a key another app already owns switches the
+        /// hotkey off and reports why. Returns "" on success or the message to show the user.
+        /// </summary>
+        string ApplyHotkeySetting()
+        {
+            if (!hotkeyHooked || hwnd == IntPtr.Zero) return "";
+            Hotkeys.Unregister(hwnd);
+            if (!settings.HotkeyEnabled) return "";
+            int vk = settings.HotkeyKey;
+            if (vk <= 0 || !Hotkeys.IsSafeKey(vk))
+            {
+                vk = Hotkeys.PickFreeKey(hwnd);
+                if (vk <= 0)
+                {
+                    settings.HotkeyEnabled = false;
+                    settings.Save();
+                    return "No free key found \u2014 every candidate is taken by another app.";
+                }
+                settings.HotkeyKey = vk;
+                settings.Save();
+                Hotkeys.ResetRepeat();
+                return "";
+            }
+            if (Hotkeys.TryRegister(hwnd, vk))
+            {
+                Hotkeys.ResetRepeat();
+                return "";
+            }
+            Hotkeys.Unregister(hwnd);
+            settings.HotkeyEnabled = false;
+            settings.Save();
+            return Hotkeys.KeyName(vk) + " is already taken by another app \u2014 pick another one.";
+        }
+
+        IntPtr WndProc(IntPtr hwndSrc, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == Hotkeys.WmHotkey)
+            {
+                Diag.Log("hotkey.WndProc wParam=" + wParam.ToInt64());
+            }
+            if (msg == Hotkeys.WmHotkey && wParam.ToInt32() == Hotkeys.Id)
+            {
+                handled = true;
+                try { OnHotkeyPressed(); }
+                catch (Exception ex) { CrashLog.Write("hotkey", ex); }
+            }
+            return IntPtr.Zero;
+        }
+
+        void OnHotkeyPressed()
+        {
+            if (!settings.HotkeyEnabled) return;
+            // holding a key repeats WM_HOTKEY: act on the first press only
+            long nowMs = DateTime.Now.Ticks / TimeSpan.TicksPerMillisecond;
+            bool repeat = Hotkeys.IsRepeat(nowMs);
+            // the Win32 foreground window is the reliable check (WPF's IsActive can stay true after focus moved away)
+            bool ours = Hotkeys.IsForegroundOwnedByUs();
+            Diag.Log("hotkey.fire repeat=" + repeat + " fgOurs=" + ours + " busy=" + busy);
+            if (repeat) return;
+            // never fire while Optimizer's own window (or one of its dialogs) is in front
+            if (ours) return;
+
+            string key = Hotkeys.KeyName(settings.HotkeyKey);
+            string action = Hotkeys.CleanAction(settings.HotkeyAction);
+            if (action == Hotkeys.ActionWindow)
+            {
+                if (IsVisible) HideToTray();
+                else ShowFromTray();
+                return;
+            }
+            if (action == Hotkeys.ActionPreset)
+            {
+                List<Preset> all = new List<Preset>();
+                all.AddRange(PresetStore.BuiltIns());
+                all.AddRange(customPresets);
+                if (all.Count == 0) return;
+                int idx = -1;
+                for (int i = 0; i < all.Count; i++)
+                    if (selectedPresetName != null && string.Equals(all[i].Name, selectedPresetName, StringComparison.OrdinalIgnoreCase)) { idx = i; break; }
+                Preset next = all[(idx + 1) % all.Count];
+                selectedPresetName = next.Name;
+                selectedPresetKey = next.Key;
+                string presetNote = "Hotkey " + key + " \u00B7 " + next.Name + " preset";
+                RunEngine("Hotkey \u00B7 applying " + next.Name + " preset\u2026", delegate
+                {
+                    engine.ApplyPreset(next);
+                    engine.SetNotice(presetNote);
+                });
+                return;
+            }
+            bool target = !engine.GetState().Enabled;
+            string note = "Hotkey " + key + " \u00B7 " + (target ? "boost on" : "boost paused");
+            RunEngine(target ? "Hotkey \u00B7 boosting\u2026" : "Hotkey \u00B7 restoring Windows settings\u2026", delegate
+            {
+                engine.SetEnabled(target);
+                engine.SetNotice(note);
+            });
+        }
+
+        /// <summary>
+        /// Follows the auto rules: when the power source or the clock puts us in a different rule,
+        /// the matching preset is applied once. Manual clicks stay until the rule result changes.
+        /// </summary>
+        void EvaluateAutoRules()
+        {
+            if (settings == null || !settings.AutoRules)
+            {
+                autoRuleEvaluated = false;
+                autoRuleKey = "";
+                return;
+            }
+            BoostState st = engine.GetState();
+            if (st.CrashGuardActive)
+            {
+                // the crash guard is in charge; re-evaluate once it calms down
+                autoRuleEvaluated = false;
+                return;
+            }
+            if (st.Enabled && !string.IsNullOrEmpty(st.ActiveProfilePreset))
+            {
+                // an app profile is in charge of this foreground app; re-evaluate when it ends
+                autoRuleEvaluated = false;
+                return;
+            }
+            bool onBattery;
+            try { onBattery = System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Offline; }
+            catch { onBattery = false; }
+            string reason;
+            string name = AutoRules.ActivePreset(settings, onBattery, DateTime.Now, out reason);
+            string key = string.IsNullOrEmpty(name) ? "" : (reason + "|" + name).ToLowerInvariant();
+            if (autoRuleEvaluated && key == autoRuleKey) return;
+            if (string.IsNullOrEmpty(name))
+            {
+                autoRuleEvaluated = true;
+                autoRuleKey = "";
+                return;
+            }
+            Preset p = AppProfileStore.Resolve(name, customPresets);
+            if (p == null)
+            {
+                autoRuleEvaluated = true;
+                autoRuleKey = key;
+                return;
+            }
+            if (busy) return; // an engine job is running: try again on the next tick
+            autoRuleEvaluated = true;
+            autoRuleKey = key;
+
+            // already on exactly this preset: nothing to re-apply, only remember the choice
+            if (st.Enabled && st.Turbo == (p.Mode == "turbo") && st.ThermalGuard == p.ThermalGuard && st.ThermalLimit == PresetStore.ClampLimit(p.ThermalLimit)
+                && st.GameTweaks == p.GameTweaks && st.BoostForeground == p.BoostForeground)
+            {
+                selectedPresetName = p.Name;
+                selectedPresetKey = p.Key;
+                return;
+            }
+
+            string note = "Auto rule \u00B7 " + reason + " \u2192 " + p.Name;
+            selectedPresetName = p.Name;
+            selectedPresetKey = p.Key;
+            RunEngine("Applying " + p.Name + " preset\u2026", delegate
+            {
+                engine.ApplyPreset(p);
+                engine.SetNotice(note);
+            });
         }
 
         public bool IsBusy { get { return busy; } }
@@ -1557,8 +1865,6 @@ namespace Optimizer
             thermalSwitch.SetOn(st.ThermalGuard, !firstRefresh);
             gameSwitch.SetOn(st.GameTweaks, !firstRefresh);
             fgSwitch.SetOn(st.BoostForeground, !firstRefresh);
-            autostartSwitch.SetOn(settings.Autostart, !firstRefresh);
-            autoUpdateSwitch.SetOn(settings.AutoUpdate, !firstRefresh);
             crashSwitch.SetOn(st.CrashGuardEnabled, !firstRefresh);
 
             // ---- accent driven look

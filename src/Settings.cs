@@ -24,6 +24,15 @@ namespace Optimizer
         public long SnoozeUntilTicks = 0;    // UTC ticks until "Remind me later" hides a ready update (0 = not snoozed)
         public bool CrashGuard = true;       // slow the PC down and write a report when a crash looks imminent
         public bool FirstRun = true;         // show window + tray tip on first launch
+        // auto rules (1.6.0): switch presets by power source and daily time windows
+        public bool AutoRules = false;
+        public string RuleBattery = "Everyday";   // preset on battery ("" = no change)
+        public string RuleAc = "Gaming";          // preset on AC ("" = no change)
+        public string RuleSchedule = "18:00-23:00|Gaming;23:00-07:00|Quiet"; // "HH:mm-HH:mm|Preset;..." windows
+        // one-key global hotkey (1.6.0): off by default
+        public bool HotkeyEnabled = false;
+        public int HotkeyKey = 0;             // virtual-key code; 0 = not chosen yet (the app picks a free key)
+        public string HotkeyAction = "toggle"; // toggle | window | preset
 
         // ---- snapshot of original system state (so we can always undo) ----
         public bool SnapshotValid = false;
@@ -107,6 +116,13 @@ namespace Optimizer
                     }
                 case "CrashGuard": CrashGuard = ParseBool(v, CrashGuard); break;
                 case "FirstRun": FirstRun = ParseBool(v, FirstRun); break;
+                case "AutoRules": AutoRules = ParseBool(v, AutoRules); break;
+                case "RuleBattery": RuleBattery = v; break;
+                case "RuleAc": RuleAc = v; break;
+                case "RuleSchedule": RuleSchedule = v; break;
+                case "HotkeyEnabled": HotkeyEnabled = ParseBool(v, HotkeyEnabled); break;
+                case "HotkeyKey": HotkeyKey = ParseInt(v, HotkeyKey); break;
+                case "HotkeyAction": HotkeyAction = v; break;
                 case "SnapshotValid": SnapshotValid = ParseBool(v, SnapshotValid); break;
                 case "OrigPowerPlan": OrigPowerPlan = v; break;
                 case "RegAllowAutoGameMode": RegAllowAutoGameMode = ParseInt(v, RegAllowAutoGameMode); break;
@@ -144,6 +160,11 @@ namespace Optimizer
             if (ThermalLimit > 95) ThermalLimit = 95;
             if (SkipUpdateVersion == null) SkipUpdateVersion = "";
             if (SnoozeUntilTicks < 0) SnoozeUntilTicks = 0;
+            if (RuleBattery == null) RuleBattery = "";
+            if (RuleAc == null) RuleAc = "";
+            if (RuleSchedule == null) RuleSchedule = "";
+            if (HotkeyKey < 0 || HotkeyKey > 254) HotkeyKey = 0;
+            HotkeyAction = Hotkeys.CleanAction(HotkeyAction);
         }
 
         public void Save()
@@ -164,6 +185,13 @@ namespace Optimizer
                 sb.AppendLine("SnoozeUntilTicks=" + SnoozeUntilTicks.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("CrashGuard=" + (CrashGuard ? "true" : "false"));
                 sb.AppendLine("FirstRun=" + (FirstRun ? "true" : "false"));
+                sb.AppendLine("AutoRules=" + (AutoRules ? "true" : "false"));
+                sb.AppendLine("RuleBattery=" + (RuleBattery ?? ""));
+                sb.AppendLine("RuleAc=" + (RuleAc ?? ""));
+                sb.AppendLine("RuleSchedule=" + (RuleSchedule ?? ""));
+                sb.AppendLine("HotkeyEnabled=" + (HotkeyEnabled ? "true" : "false"));
+                sb.AppendLine("HotkeyKey=" + HotkeyKey.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("HotkeyAction=" + Hotkeys.CleanAction(HotkeyAction));
                 sb.AppendLine("SnapshotValid=" + (SnapshotValid ? "true" : "false"));
                 sb.AppendLine("OrigPowerPlan=" + (OrigPowerPlan ?? ""));
                 sb.AppendLine("RegAllowAutoGameMode=" + RegAllowAutoGameMode.ToString(CultureInfo.InvariantCulture));

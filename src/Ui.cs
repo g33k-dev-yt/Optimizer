@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -11,36 +12,98 @@ using System.Windows.Shapes;
 
 namespace Optimizer
 {
-    /// <summary>Palette + typography + small factory helpers for the flat utility UI.</summary>
+    /// <summary>
+    /// Theme state (1.8.0): dark is the default Fluent-style palette, light is a secondary option.
+    /// Apply() swaps the mutable palette tokens in place; the window rebuilds its shell after a change.
+    /// </summary>
+    public static class Theme
+    {
+        public static bool Animations = true;
+        public static bool IsLight { get; private set; }
+        public static string Name { get; private set; }
+
+        static Theme() { Name = "dark"; }
+
+        public static void Apply(string name)
+        {
+            bool light = string.Equals(Settings.CleanTheme(name), "light", StringComparison.Ordinal);
+            IsLight = light;
+            Name = light ? "light" : "dark";
+            if (light)
+            {
+                Palette.Ink = Color.FromRgb(0x15, 0x18, 0x1D);
+                Palette.Muted = Color.FromRgb(0x5C, 0x65, 0x73);
+                Palette.Dim = Color.FromRgb(0x8A, 0x93, 0xA0);
+                Palette.Accent = Color.FromRgb(0x2F, 0x74, 0xE0);
+                Palette.AccentDeep = Color.FromRgb(0x25, 0x5F, 0xC0);
+                Palette.Green = Color.FromRgb(0x17, 0x91, 0x6A);
+                Palette.Amber = Color.FromRgb(0xB9, 0x77, 0x0F);
+                Palette.Danger = Color.FromRgb(0xC9, 0x3B, 0x3B);
+                Palette.Bg = Color.FromRgb(0xF3, 0xF4, 0xF6);
+                Palette.Secondary = Color.FromRgb(0xFF, 0xFF, 0xFF);
+                Palette.Sidebar = Color.FromRgb(0xFF, 0xFF, 0xFF);
+                Palette.Card = Color.FromRgb(0xFF, 0xFF, 0xFF);
+                Palette.Raise = Color.FromRgb(0xEE, 0xF1, 0xF5);
+                Palette.Well = Color.FromRgb(0xE9, 0xEC, 0xF1);
+                Palette.Track = Color.FromRgb(0xD3, 0xD8, 0xE0);
+                Palette.Line = Color.FromRgb(0xDF, 0xE2, 0xE8);
+            }
+            else
+            {
+                Palette.Ink = Color.FromRgb(0xF1, 0xF3, 0xF6);
+                Palette.Muted = Color.FromRgb(0x9B, 0xA1, 0xAC);
+                Palette.Dim = Color.FromRgb(0x6E, 0x76, 0x83);
+                Palette.Accent = Color.FromRgb(0x39, 0x87, 0xF5);
+                Palette.AccentDeep = Color.FromRgb(0x2B, 0x6F, 0xD6);
+                Palette.Green = Color.FromRgb(0x38, 0xB5, 0x8A);
+                Palette.Amber = Color.FromRgb(0xE5, 0xA3, 0x4B);
+                Palette.Danger = Color.FromRgb(0xE0, 0x52, 0x52);
+                Palette.Bg = Color.FromRgb(0x11, 0x13, 0x18);
+                Palette.Secondary = Color.FromRgb(0x19, 0x1B, 0x20);
+                Palette.Sidebar = Color.FromRgb(0x19, 0x1B, 0x20);
+                Palette.Card = Color.FromRgb(0x20, 0x23, 0x2A);
+                Palette.Raise = Color.FromRgb(0x28, 0x2C, 0x34);
+                Palette.Well = Color.FromRgb(0x15, 0x17, 0x1C);
+                Palette.Track = Color.FromRgb(0x30, 0x34, 0x3D);
+                Palette.Line = Color.FromRgb(0x30, 0x34, 0x3D);
+            }
+        }
+    }
+
+    /// <summary>Palette + typography + small factory helpers. Tokens are swapped by Theme.Apply.</summary>
     public static class Palette
     {
         // text
-        public static readonly Color Ink = Color.FromRgb(0xE7, 0xE9, 0xEC);
-        public static readonly Color Muted = Color.FromRgb(0x9A, 0xA1, 0xA9);
-        public static readonly Color Dim = Color.FromRgb(0x6B, 0x72, 0x7A);
-        // interactive accent (blue): primary buttons, switches, selected controls
-        public static readonly Color Accent = Color.FromRgb(0x4D, 0x8D, 0xF7);
-        public static readonly Color AccentDeep = Color.FromRgb(0x2E, 0x6B, 0xD4);
+        public static Color Ink = Color.FromRgb(0xF1, 0xF3, 0xF6);
+        public static Color Muted = Color.FromRgb(0x9B, 0xA1, 0xAC);
+        public static Color Dim = Color.FromRgb(0x6E, 0x76, 0x83);
+        // interactive accent (blue): primary buttons, switches, active items, selections
+        public static Color Accent = Color.FromRgb(0x39, 0x87, 0xF5);
+        public static Color AccentDeep = Color.FromRgb(0x2B, 0x6F, 0xD6);
         // semantic colours, reserved for state: green = healthy/active, amber = warning, red = critical
-        public static readonly Color Green = Color.FromRgb(0x3F, 0xB2, 0x7F);
-        public static readonly Color Amber = Color.FromRgb(0xE2, 0xA9, 0x4A);
-        public static readonly Color Danger = Color.FromRgb(0xE5, 0x64, 0x5C);
+        public static Color Green = Color.FromRgb(0x38, 0xB5, 0x8A);
+        public static Color Amber = Color.FromRgb(0xE5, 0xA3, 0x4B);
+        public static Color Danger = Color.FromRgb(0xE0, 0x52, 0x52);
         // surfaces
-        public static readonly Color Bg = Color.FromRgb(0x12, 0x14, 0x17);
-        public static readonly Color Sidebar = Color.FromRgb(0x0F, 0x11, 0x14);
-        public static readonly Color Card = Color.FromRgb(0x1A, 0x1D, 0x21);
-        public static readonly Color Raise = Color.FromRgb(0x22, 0x26, 0x2B);
-        public static readonly Color Well = Color.FromRgb(0x14, 0x17, 0x1A);
-        public static readonly Color Track = Color.FromRgb(0x2A, 0x2F, 0x35);
-        public static readonly Color Line = Color.FromRgb(0x26, 0x2A, 0x30);
+        public static Color Bg = Color.FromRgb(0x11, 0x13, 0x18);
+        public static Color Secondary = Color.FromRgb(0x19, 0x1B, 0x20);
+        public static Color Sidebar = Color.FromRgb(0x19, 0x1B, 0x20);
+        public static Color Card = Color.FromRgb(0x20, 0x23, 0x2A);
+        public static Color Raise = Color.FromRgb(0x28, 0x2C, 0x34);
+        public static Color Well = Color.FromRgb(0x15, 0x17, 0x1C);
+        public static Color Track = Color.FromRgb(0x30, 0x34, 0x3D);
+        public static Color Line = Color.FromRgb(0x30, 0x34, 0x3D);
 
         // legacy names kept so older call sites keep compiling against the same tokens
-        public static readonly Color Mint = Accent;
-        public static readonly Color MintDeep = AccentDeep;
-        public static readonly Color Ember = Accent;
-        public static readonly Color EmberDeep = AccentDeep;
-        public static readonly Color BgTop = Bg;
-        public static readonly Color BgBottom = Bg;
+        public static Color Mint { get { return Accent; } }
+        public static Color MintDeep { get { return AccentDeep; } }
+        public static Color Ember { get { return Accent; } }
+        public static Color EmberDeep { get { return AccentDeep; } }
+        public static Color BgTop { get { return Bg; } }
+        public static Color BgBottom { get { return Bg; } }
+        public static Color Success { get { return Green; } }
+        public static Color Warning { get { return Amber; } }
+        public static Color Error { get { return Danger; } }
 
         public static readonly FontFamily Display = new FontFamily("Segoe UI Variable Display, Segoe UI");
         public static readonly FontFamily Sans = new FontFamily("Segoe UI Variable Text, Segoe UI");
@@ -68,7 +131,7 @@ namespace Optimizer
             return g;
         }
 
-        /// <summary>Crisp 1px border colour (kept as a brush factory so old call sites keep working).</summary>
+        /// <summary>Subtle 1px border colour. Signature kept so older call sites keep working.</summary>
         public static LinearGradientBrush Hairline(double topAlpha, double bottomAlpha)
         {
             LinearGradientBrush g = new LinearGradientBrush();
@@ -126,7 +189,7 @@ namespace Optimizer
             return g;
         }
 
-        /// <summary>No glow in the flat theme; returns an invisible, frozen effect so old assignments stay harmless.</summary>
+        /// <summary>No glow: returns an invisible, frozen effect so old assignments stay harmless.</summary>
         public static DropShadowEffect Glow(Color c, double opacity, double blur)
         {
             DropShadowEffect fx = new DropShadowEffect();
@@ -138,7 +201,7 @@ namespace Optimizer
             return fx;
         }
 
-        /// <summary>Flat accent fill (the mode no longer changes the colour of controls).</summary>
+        /// <summary>Flat accent fill (controls no longer change colour with the mode).</summary>
         public static LinearGradientBrush AccentFill(bool turbo)
         {
             return HGrad(Accent, Accent);
@@ -153,11 +216,28 @@ namespace Optimizer
         {
             return Color.FromRgb((byte)Math.Min(255, c.R + amount), (byte)Math.Min(255, c.G + amount), (byte)Math.Min(255, c.B + amount));
         }
+
+        public static Color Darken(Color c, int amount)
+        {
+            return Color.FromRgb((byte)Math.Max(0, c.R - amount), (byte)Math.Max(0, c.G - amount), (byte)Math.Max(0, c.B - amount));
+        }
+
+        /// <summary>Mixes c toward white (amount &gt; 0) or black (amount &lt; 0). 0..1</summary>
+        public static Color Mix(Color c, Color toward, double amount)
+        {
+            amount = Math.Max(0, Math.Min(1, amount));
+            return Color.FromRgb(
+                (byte)Math.Round(c.R + (toward.R - c.R) * amount),
+                (byte)Math.Round(c.G + (toward.G - c.G) * amount),
+                (byte)Math.Round(c.B + (toward.B - c.B) * amount));
+        }
     }
 
     /// <summary>Shared factory helpers.</summary>
     public static class Ui
     {
+        public static readonly FontFamily IconFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+
         public static TextBlock Txt(string text, double size, Color color, FontWeight weight, FontFamily font)
         {
             TextBlock t = new TextBlock();
@@ -171,11 +251,28 @@ namespace Optimizer
             return t;
         }
 
+        /// <summary>Fluent icon glyph rendered in the system icon font.</summary>
+        public static TextBlock Icon(string glyph, double size, Color color)
+        {
+            TextBlock t = Txt(glyph, size, color, FontWeights.Normal, IconFont);
+            t.HorizontalAlignment = HorizontalAlignment.Center;
+            t.IsHitTestVisible = false;
+            return t;
+        }
+
+        /// <summary>Uppercase section label in muted monospace.</summary>
+        public static TextBlock Eyebrow(string text)
+        {
+            TextBlock t = Txt((text ?? "").ToUpperInvariant(), 10.5, Palette.Muted, FontWeights.SemiBold, Palette.Mono);
+            return t;
+        }
+
         public static TextBlock Wrap(TextBlock t)
         {
             t.TextWrapping = TextWrapping.Wrap;
             t.LineHeight = Math.Round(t.FontSize * 1.5);
             t.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            t.VerticalAlignment = VerticalAlignment.Top;
             return t;
         }
 
@@ -206,6 +303,50 @@ namespace Optimizer
             g.GradientStops.Add(new GradientStop(right, 1));
             g.Freeze();
             return g;
+        }
+
+        /// <summary>Gentle fade + rise used for page switches and freshly revealed content.</summary>
+        public static void FadeIn(UIElement el, double shiftY)
+        {
+            if (el == null) return;
+            if (!Theme.Animations)
+            {
+                el.Opacity = 1;
+                return;
+            }
+            el.Opacity = 0;
+            TranslateTransform tt = new TranslateTransform(0, shiftY);
+            el.RenderTransform = tt;
+            DoubleAnimation fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(170));
+            fade.EasingFunction = new CubicEase() { EasingMode = EasingMode.EaseOut };
+            el.BeginAnimation(UIElement.OpacityProperty, fade);
+            DoubleAnimation slide = new DoubleAnimation(shiftY, 0, TimeSpan.FromMilliseconds(210));
+            slide.EasingFunction = new CubicEase() { EasingMode = EasingMode.EaseOut };
+            tt.BeginAnimation(TranslateTransform.YProperty, slide);
+        }
+
+        /// <summary>Installs a slim scrollbar style (8px, rounded thumb) matching the current theme.</summary>
+        public static void ApplySlimScrollBars(FrameworkElement target)
+        {
+            if (target == null) return;
+            string thumb = Theme.IsLight ? "#44000000" : "#3DFFFFFF";
+            const string xaml =
+                "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='{x:Type ScrollBar}'>"
+                + "<Setter Property='Width' Value='8'/><Setter Property='MinWidth' Value='8'/>"
+                + "<Setter Property='Background' Value='Transparent'/>"
+                + "<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='{x:Type ScrollBar}'>"
+                + "<Grid Background='Transparent'><Track x:Name='PART_Track' IsDirectionReversed='True'>"
+                + "<Track.DecreaseRepeatButton><RepeatButton Command='{x:Static ScrollBar.PageUpCommand}' Opacity='0' Focusable='False'/></Track.DecreaseRepeatButton>"
+                + "<Track.IncreaseRepeatButton><RepeatButton Command='{x:Static ScrollBar.PageDownCommand}' Opacity='0' Focusable='False'/></Track.IncreaseRepeatButton>"
+                + "<Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType='{x:Type Thumb}'>"
+                + "<Border CornerRadius='4' Background='__THUMB__' Margin='1'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>"
+                + "</Track></Grid></ControlTemplate></Setter.Value></Setter></Style>";
+            try
+            {
+                Style st = (Style)System.Windows.Markup.XamlReader.Parse(xaml.Replace("__THUMB__", thumb));
+                target.Resources[typeof(ScrollBar)] = st;
+            }
+            catch (Exception ex) { CrashLog.Write("slim scrollbar style", ex); }
         }
 
         /// <summary>True when node is ancestor itself or lies inside ancestor's visual/logical tree.</summary>
@@ -273,7 +414,7 @@ namespace Optimizer
         }
     }
 
-    /// <summary>Toggle switch: blue track when on, recessed grey track when off, round thumb. No effects.</summary>
+    /// <summary>Toggle switch: accent track when on, muted track when off, round thumb. Thumb slides when animations are on.</summary>
     public class ToggleSwitch : Grid
     {
         readonly double w, h;
@@ -281,7 +422,7 @@ namespace Optimizer
         readonly Border thumb;
         readonly TranslateTransform tt = new TranslateTransform();
         Color accentTop, accentBottom;
-        bool isOn;
+        bool isOn, hover;
 
         public event Action<bool> Toggled;
 
@@ -297,8 +438,6 @@ namespace Optimizer
             double r = h / 2.0;
             track = new Border();
             track.CornerRadius = new CornerRadius(r);
-            track.Background = Palette.B(Palette.Track);
-            track.BorderBrush = Palette.A(Colors.White, 0.10);
             track.BorderThickness = new Thickness(1);
             Children.Add(track);
 
@@ -309,11 +448,14 @@ namespace Optimizer
             thumb.HorizontalAlignment = HorizontalAlignment.Left;
             thumb.VerticalAlignment = VerticalAlignment.Center;
             thumb.Margin = new Thickness(3, 0, 0, 0);
-            thumb.Background = Palette.B(Color.FromRgb(0xD5, 0xDA, 0xE0));
             thumb.RenderTransform = tt;
+            thumb.IsHitTestVisible = false;
             Children.Add(thumb);
 
+            MouseEnter += delegate { hover = true; PaintTrack(); };
+            MouseLeave += delegate { hover = false; PaintTrack(); };
             MouseLeftButtonUp += delegate { Toggle(); };
+            PaintTrack();
         }
 
         /// <summary>Flips the switch and raises Toggled, exactly like a click.</summary>
@@ -327,12 +469,30 @@ namespace Optimizer
 
         public bool IsOn { get { return isOn; } }
 
-        /// <summary>Kept for compatibility: the flat theme always uses the single blue accent.</summary>
+        /// <summary>Kept for compatibility: the theme uses the single blue accent.</summary>
         public void SetAccent(Color top, Color bottom)
         {
             accentTop = top;
             accentBottom = bottom;
-            if (isOn) track.Background = Palette.B(Palette.Accent);
+            PaintTrack();
+        }
+
+        void PaintTrack()
+        {
+            Color onColor = hover ? Palette.Lighten(Palette.Accent, 14) : Palette.Accent;
+            if (isOn)
+            {
+                track.Background = Palette.B(onColor);
+                track.BorderBrush = Palette.B(onColor);
+                thumb.Background = Palette.B(Colors.White);
+            }
+            else
+            {
+                Color offColor = Theme.IsLight ? Palette.Mix(Palette.Track, Colors.Black, hover ? 0.10 : 0) : Palette.Mix(Palette.Track, Colors.Black, hover ? 0.18 : 0);
+                track.Background = Palette.B(offColor);
+                track.BorderBrush = Palette.B(Theme.IsLight ? Palette.Line : Palette.Mix(Palette.Track, Colors.Black, 0.12));
+                thumb.Background = Palette.B(Theme.IsLight ? Colors.White : Color.FromRgb(0xD5, 0xDA, 0xE0));
+            }
         }
 
         public void SetOn(bool on, bool animate)
@@ -341,23 +501,11 @@ namespace Optimizer
             double onX = w - (h - 6) - 6;
             double offX = 0;
             double to = on ? onX : offX;
+            PaintTrack();
 
-            if (on)
+            if (animate && Theme.Animations)
             {
-                track.Background = Palette.B(Palette.Accent);
-                track.BorderBrush = Palette.B(Palette.Accent);
-                thumb.Background = Palette.B(Colors.White);
-            }
-            else
-            {
-                track.Background = Palette.B(Palette.Track);
-                track.BorderBrush = Palette.A(Colors.White, 0.10);
-                thumb.Background = Palette.B(Color.FromRgb(0xD5, 0xDA, 0xE0));
-            }
-
-            if (animate)
-            {
-                DoubleAnimation da = new DoubleAnimation(to, TimeSpan.FromMilliseconds(140));
+                DoubleAnimation da = new DoubleAnimation(to, TimeSpan.FromMilliseconds(150));
                 da.EasingFunction = new CubicEase() { EasingMode = EasingMode.EaseOut };
                 tt.BeginAnimation(TranslateTransform.XProperty, da);
             }
@@ -369,7 +517,7 @@ namespace Optimizer
         }
     }
 
-    /// <summary>Segmented Safe / Turbo switch: recessed well, flat blue thumb on the selected side.</summary>
+    /// <summary>Segmented Safe / Turbo switch: recessed well, accent thumb slides to the selected side.</summary>
     public class ModeSegment : Grid
     {
         readonly double segW;
@@ -457,7 +605,7 @@ namespace Optimizer
             turboText.Foreground = Palette.B(turbo ? Colors.White : Palette.Muted);
 
             double to = turbo ? segW : 0;
-            if (animate)
+            if (animate && Theme.Animations)
             {
                 DoubleAnimation da = new DoubleAnimation(to, TimeSpan.FromMilliseconds(180));
                 da.EasingFunction = new CubicEase() { EasingMode = EasingMode.EaseOut };
@@ -471,7 +619,7 @@ namespace Optimizer
         }
     }
 
-    /// <summary>Preset chip (used by the app profiles dialog): 6px corners, blue fill when selected.</summary>
+    /// <summary>Preset chip (kept for compatibility): 6px corners, accent fill when selected.</summary>
     public class PresetChipView : Border
     {
         public Preset Preset;
@@ -568,14 +716,14 @@ namespace Optimizer
             else
             {
                 Background = Palette.B(hover ? Palette.Raise : Palette.Card);
-                BorderBrush = Palette.B(hover ? Color.FromRgb(0x3A, 0x41, 0x49) : Palette.Line);
-                label.Foreground = Palette.B(hover ? Colors.White : Palette.Ink);
+                BorderBrush = Palette.B(hover ? Palette.Mix(Palette.Line, Palette.Ink, 0.22) : Palette.Line);
+                label.Foreground = Palette.B(hover ? Palette.Ink : Palette.Mix(Palette.Ink, Palette.Bg, 0.12));
                 if (remove != null) remove.Foreground = Palette.B(Palette.Muted);
             }
         }
     }
 
-    /// <summary>Flat button. Primary = blue fill; secondary = raised grey with a 1px border. Press sinks 1px.</summary>
+    /// <summary>Flat button. Primary = accent fill; secondary = subtle raised surface with a 1px border. Press sinks 1px.</summary>
     public class GlassButton : Border
     {
         readonly TextBlock label;
@@ -621,7 +769,7 @@ namespace Optimizer
             };
         }
 
-        /// <summary>Kept for compatibility: the flat theme always uses the single blue accent.</summary>
+        /// <summary>Kept for compatibility: the theme uses the single accent colour.</summary>
         public void SetAccent(Color c) { accent = c; }
 
         public void SetText(string text) { label.Text = text ?? ""; }
@@ -630,20 +778,208 @@ namespace Optimizer
         {
             if (primary)
             {
-                Background = Palette.B(hover ? Color.FromRgb(0x5E, 0x9B, 0xFF) : Palette.Accent);
-                BorderBrush = Palette.B(hover ? Color.FromRgb(0x6E, 0xA8, 0xFF) : Palette.Accent);
+                Color baseColor = accent;
+                Color bg = down ? Palette.Darken(baseColor, 14) : (hover ? Palette.Lighten(baseColor, 16) : baseColor);
+                Background = Palette.B(bg);
+                BorderBrush = Palette.B(bg);
                 label.Foreground = Palette.B(Colors.White);
                 label.FontWeight = FontWeights.SemiBold;
             }
             else
             {
-                Background = Palette.B(hover ? Color.FromRgb(0x2A, 0x2F, 0x36) : Palette.Raise);
-                BorderBrush = Palette.B(hover ? Color.FromRgb(0x3A, 0x41, 0x49) : Palette.Line);
-                label.Foreground = Palette.B(hover ? Colors.White : Palette.Ink);
+                Color bg = down ? Palette.Well : (hover ? (Theme.IsLight ? Palette.Mix(Palette.Raise, Colors.Black, 0.05) : Palette.Mix(Palette.Raise, Colors.White, 0.06)) : Palette.Raise);
+                Background = Palette.B(bg);
+                BorderBrush = Palette.B(hover ? Palette.Mix(Palette.Line, Palette.Ink, 0.20) : Palette.Line);
+                label.Foreground = Palette.B(Palette.Ink);
                 label.FontWeight = FontWeights.SemiBold;
             }
             BorderThickness = new Thickness(1);
             move.Y = down ? 1 : 0;
+        }
+    }
+
+    /// <summary>
+    /// Minimal Fluent-style drop-down: recessed field with a chevron that opens a popup list.
+    /// SetItems() fills the list, SetSelected() picks without raising Changed, a user pick raises Changed.
+    /// </summary>
+    public class Dropdown : Border
+    {
+        readonly TextBlock valueText;
+        readonly TextBlock arrow;
+        readonly Popup popup;
+        readonly StackPanel list;
+        readonly Border box;
+        readonly List<string> items = new List<string>();
+        string selected = "";
+        string placeholder = "";
+        bool hover, open;
+
+        public event Action<string> Changed;
+
+        public Dropdown(double width, double height)
+        {
+            Width = width; Height = height;
+            CornerRadius = new CornerRadius(6);
+            BorderThickness = new Thickness(1);
+            Cursor = Cursors.Hand;
+            Background = Palette.B(Palette.Well);
+            BorderBrush = Palette.B(Palette.Line);
+            SnapsToDevicePixels = true;
+
+            Grid g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
+            valueText = Ui.Txt("", 12, Palette.Ink, FontWeights.Normal, Palette.Sans);
+            valueText.Margin = new Thickness(10, 0, 2, 0);
+            valueText.TextTrimming = TextTrimming.CharacterEllipsis;
+            valueText.IsHitTestVisible = false;
+            g.Children.Add(valueText);
+            arrow = Ui.Icon("\uE70D", 9, Palette.Muted);
+            Grid.SetColumn(arrow, 1);
+            g.Children.Add(arrow);
+            Child = g;
+
+            list = new StackPanel();
+            box = new Border();
+            box.CornerRadius = new CornerRadius(6);
+            box.Background = Palette.B(Palette.Card);
+            box.BorderBrush = Palette.B(Palette.Line);
+            box.BorderThickness = new Thickness(1);
+            box.Padding = new Thickness(4);
+            box.Margin = new Thickness(8, 5, 8, 10);
+            DropShadowEffect shadow = new DropShadowEffect();
+            shadow.BlurRadius = 14;
+            shadow.ShadowDepth = 4;
+            shadow.Opacity = 0.40;
+            shadow.Color = Colors.Black;
+            box.Effect = shadow;
+            ScrollViewer scroll = new ScrollViewer();
+            scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            scroll.MaxHeight = 232;
+            scroll.Content = list;
+            box.Child = scroll;
+
+            Grid holder = new Grid();
+            holder.Width = width;
+            holder.Children.Add(box);
+
+            popup = new Popup();
+            popup.Child = holder;
+            popup.PlacementTarget = this;
+            popup.Placement = PlacementMode.Bottom;
+            popup.StaysOpen = false;
+            popup.AllowsTransparency = true;
+            popup.PopupAnimation = Theme.Animations ? PopupAnimation.Fade : PopupAnimation.None;
+            popup.Closed += delegate { open = false; Paint(); };
+
+            MouseEnter += delegate { hover = true; Paint(); };
+            MouseLeave += delegate { hover = false; Paint(); };
+            MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (items.Count == 0) return;
+                popup.IsOpen = !popup.IsOpen;
+                open = popup.IsOpen;
+                Paint();
+            };
+        }
+
+        public string Selected { get { return selected; } }
+
+        public void SetPlaceholder(string text)
+        {
+            placeholder = text ?? "";
+            valueText.Text = selected.Length > 0 ? selected : placeholder;
+        }
+
+        /// <summary>Replaces the list. Keeps the current selection when it is still available, else picks the first item.</summary>
+        public void SetItems(IEnumerable<string> values)
+        {
+            items.Clear();
+            list.Children.Clear();
+            if (values != null)
+            {
+                foreach (string v in values)
+                {
+                    if (v == null) continue;
+                    items.Add(v);
+                    list.Children.Add(MakeRow(v));
+                }
+            }
+            if (!items.Contains(selected))
+            {
+                selected = items.Count > 0 ? items[0] : "";
+            }
+            Paint();
+        }
+
+        public void SetSelected(string value, bool animate)
+        {
+            if (value == null) value = "";
+            if (items.Count > 0 && !items.Contains(value)) return;
+            selected = value;
+            Paint();
+            foreach (UIElement child in list.Children)
+            {
+                Border row = child as Border;
+                if (row != null) PaintRow(row);
+            }
+        }
+
+        Border MakeRow(string text)
+        {
+            Border row = new Border();
+            row.CornerRadius = new CornerRadius(4);
+            row.Height = 28;
+            row.Padding = new Thickness(8, 0, 8, 0);
+            row.Background = Brushes.Transparent;
+            row.Cursor = Cursors.Hand;
+            row.Tag = text;
+            TextBlock t = Ui.Txt(text, 12, Palette.Ink, FontWeights.Normal, Palette.Sans);
+            t.TextTrimming = TextTrimming.CharacterEllipsis;
+            t.IsHitTestVisible = false;
+            row.Child = t;
+            row.MouseEnter += delegate { if (!string.Equals(text, selected, StringComparison.Ordinal)) row.Background = Palette.B(Palette.Raise); };
+            row.MouseLeave += delegate { PaintRow(row); };
+            row.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                popup.IsOpen = false;
+                open = false;
+                Paint();
+                if (!string.Equals(selected, text, StringComparison.Ordinal))
+                {
+                    selected = text;
+                    Paint();
+                    Action<string> ev = Changed;
+                    if (ev != null) ev(selected);
+                }
+            };
+            PaintRow(row);
+            return row;
+        }
+
+        void PaintRow(Border row)
+        {
+            string text = row.Tag as string;
+            bool isSel = string.Equals(text, selected, StringComparison.Ordinal);
+            row.Background = isSel ? Palette.A(Palette.Accent, Theme.IsLight ? 0.12 : 0.16) : Brushes.Transparent;
+            TextBlock t = row.Child as TextBlock;
+            if (t != null)
+            {
+                t.Foreground = Palette.B(isSel ? Palette.Accent : Palette.Ink);
+                t.FontWeight = isSel ? FontWeights.SemiBold : FontWeights.Normal;
+            }
+        }
+
+        void Paint()
+        {
+            valueText.Text = selected.Length > 0 ? selected : placeholder;
+            valueText.Foreground = Palette.B(selected.Length > 0 ? Palette.Ink : Palette.Muted);
+            BorderBrush = Palette.B(open || hover ? Palette.Accent : Palette.Line);
+            arrow.Foreground = Palette.B(open || hover ? Palette.Accent : Palette.Muted);
+            arrow.Text = open ? "\uE70E" : "\uE70D";
         }
     }
 }

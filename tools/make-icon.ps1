@@ -2,6 +2,19 @@
 param([string]$Out = (Join-Path $PSScriptRoot "..\assets\icon.ico"))
 Add-Type -AssemblyName System.Drawing
 
+function New-RoundedPath([single]$X, [single]$Y, [single]$W, [single]$H, [single]$R) {
+  $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+  $rr = [Math]::Min($R, [Math]::Min($W, $H) / 2.0)
+  $d = $rr * 2.0
+  if ($d -le 0.01) { $p.AddRectangle((New-Object System.Drawing.RectangleF $X, $Y, $W, $H)); return $p }
+  $p.AddArc($X, $Y, $d, $d, 180, 90)
+  $p.AddArc(($X + $W - $d), $Y, $d, $d, 270, 90)
+  $p.AddArc(($X + $W - $d), ($Y + $H - $d), $d, $d, 0, 90)
+  $p.AddArc($X, ($Y + $H - $d), $d, $d, 90, 90)
+  $p.CloseFigure()
+  return $p
+}
+
 function New-BoltBitmap([int]$S) {
   $bmp = New-Object System.Drawing.Bitmap $S, $S, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
   $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -10,62 +23,39 @@ function New-BoltBitmap([int]$S) {
   $g.Clear([System.Drawing.Color]::Transparent)
   $k = $S / 256.0
 
-  # rounded square background with diagonal gradient
-  $r = 58.0 * $k
-  $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-  $d = $r * 2
-  $path.AddArc(0, 0, $d, $d, 180, 90)
-  $path.AddArc($S - $d, 0, $d, $d, 270, 90)
-  $path.AddArc($S - $d, $S - $d, $d, $d, 0, 90)
-  $path.AddArc(0, $S - $d, $d, $d, 90, 90)
-  $path.CloseFigure()
+  # flat accent-blue rounded square (Fluent style, reads well at 16 px)
+  $r = 56.0 * $k
+  $tile = New-RoundedPath 0 0 $S $S $r
   $rect = New-Object System.Drawing.RectangleF 0, 0, $S, $S
-  $c1 = [System.Drawing.Color]::FromArgb(255, 22, 62, 64)
-  $c2 = [System.Drawing.Color]::FromArgb(255, 6, 15, 21)
-  $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, $c1, $c2, 60.0
-  $g.FillPath($bg, $path)
+  $c1 = [System.Drawing.Color]::FromArgb(255, 74, 147, 248)   # #4A93F8
+  $c2 = [System.Drawing.Color]::FromArgb(255, 43, 111, 214)   # #2B6FD6
+  $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, $c1, $c2, 90.0
+  $g.FillPath($bg, $tile)
 
-  # mint glow inside
-  $glowPath = New-Object System.Drawing.Drawing2D.GraphicsPath
-  $glowPath.AddEllipse((44 * $k), (40 * $k), (168 * $k), (168 * $k))
-  $gp = New-Object System.Drawing.Drawing2D.PathGradientBrush $glowPath
-  $gp.CenterColor = [System.Drawing.Color]::FromArgb(150, 52, 227, 196)
-  $gp.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 52, 227, 196))
-  $g.FillPath($gp, $glowPath)
-
-  # top gloss
-  $glossPath = New-Object System.Drawing.Drawing2D.GraphicsPath
-  $glossPath.AddEllipse((-40 * $k), (-150 * $k), (336 * $k), (210 * $k))
-  $gb = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(26, 255, 255, 255))
-  $g.FillPath($gb, $glossPath)
-
-  # bolt
-  $pts = @(
-    @(154, 24), @(60, 140), @(116, 140), @(98, 234), @(200, 108), @(142, 108)
-  )
-  $poly = New-Object 'System.Drawing.PointF[]' 6
-  for ($i = 0; $i -lt 6; $i++) {
-    $poly[$i] = New-Object System.Drawing.PointF ([float]($pts[$i][0] * $k)), ([float]($pts[$i][1] * $k))
+  # three ascending rounded bars: the optimizer mark (bar = 34, gap = 20, bottom = 196)
+  $barW = 34.0 * $k
+  $gap = 20.0 * $k
+  $total = 3.0 * $barW + 2.0 * $gap
+  $x0 = ($S - $total) / 2.0
+  $bottom = 196.0 * $k
+  $heights = @(44.0, 82.0, 120.0)
+  $white = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 250, 252, 255))
+  for ($i = 0; $i -lt 3; $i++) {
+    $h = $heights[$i] * $k
+    $bx = $x0 + $i * ($barW + $gap)
+    $bar = New-RoundedPath ([single]$bx) ([single]($bottom - $h)) ([single]$barW) ([single]$h) ([single](11.0 * $k))
+    $g.FillPath($white, $bar)
+    $bar.Dispose()
   }
-  $b1 = [System.Drawing.Color]::FromArgb(255, 255, 255, 255)
-  $b2 = [System.Drawing.Color]::FromArgb(255, 176, 255, 232)
-  $bb = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.RectangleF 0, 0, $S, $S), $b1, $b2, 90.0
-  $g.FillPolygon($bb, $poly)
+  $white.Dispose()
 
-  # hairline highlight border
-  $penW = [Math]::Max(1.0, 5.0 * $k)
-  $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(70, 255, 255, 255)), ([float]$penW)
-  $inset = $penW / 2
-  $bp = New-Object System.Drawing.Drawing2D.GraphicsPath
-  $rr = [Math]::Max(1.0, $r - $inset)
-  $dd = $rr * 2
-  $x0 = $inset; $y0 = $inset; $x1 = $S - $inset; $y1 = $S - $inset
-  $bp.AddArc($x0, $y0, $dd, $dd, 180, 90)
-  $bp.AddArc($x1 - $dd, $y0, $dd, $dd, 270, 90)
-  $bp.AddArc($x1 - $dd, $y1 - $dd, $dd, $dd, 0, 90)
-  $bp.AddArc($x0, $y1 - $dd, $dd, $dd, 90, 90)
-  $bp.CloseFigure()
-  $g.DrawPath($pen, $bp)
+  # hairline inner highlight
+  $penW = [Math]::Max(1.0, 4.0 * $k)
+  $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(46, 255, 255, 255)), ([float]$penW)
+  $inset = $penW / 2.0
+  $hl = New-RoundedPath ([single]$inset) ([single]$inset) ([single]($S - $penW)) ([single]($S - $penW)) ([single]([Math]::Max(1.0, $r - $inset)))
+  $g.DrawPath($pen, $hl)
+  $hl.Dispose(); $pen.Dispose()
 
   $g.Dispose()
   return $bmp

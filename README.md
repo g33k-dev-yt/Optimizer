@@ -1,20 +1,24 @@
 # Optimizer
 
 A tiny, good-looking Windows 11 performance booster for **games and creative apps**.
-One ~455 KB `Optimizer.exe` — no installer, no runtime to download, no telemetry, no accounts.
+One ~516 KB `Optimizer.exe` — no installer, no runtime to download, no telemetry, no accounts.
 The only network traffic is the automatic update check against GitHub Releases (see [Auto-update](#auto-update)).
-The interface is a flat, native-looking Windows utility with a left sidebar: **Dashboard**, **Presets**,
-**App profiles**, **Logs** and **Settings**.
+The interface is a Fluent-style Windows 11 dark window (with a light theme option) and a left sidebar:
+**Dashboard**, **Presets**, **App Profiles**, **Logs** and **Settings**, with **Restore Defaults** and the
+version number at the bottom.
 
 If the exe is launched from anywhere else (for example `Downloads`), it moves itself into the `Apps`
 folder at the root of a local disk — `C:\Apps\Optimizer.exe` (or an existing `D:\Apps`, etc.) — and
 runs from there from then on; see [Where Optimizer lives](#where-optimizer-lives-apps-folder).
 
-![Optimizer dashboard](docs/screenshot-safe.png)
+![Optimizer dashboard](docs/screenshot-dashboard.png)
+
+![Optimizer in the light theme](docs/screenshot-light.png)
 
 ## What it does
 
-Pick a profile with the **Safe / Turbo** switch. Everything is reversible: Optimizer snapshots the
+Pick a profile with the **Safe / Turbo** switch, or apply a whole preset (**Balanced**, **Gaming**,
+**Performance**, **Power Saving** or your own). Everything is reversible: Optimizer snapshots the
 original Windows values before touching anything and puts them back when you pause it, restore
 defaults, or exit.
 
@@ -38,112 +42,152 @@ defaults, or exit.
   78 %. Status is shown live in the Thermal guard card.
 - **Temporary files / telemetry**: none. Settings live in `%APPDATA%\Optimizer\settings.ini`.
   The only network access is the update check (`api.github.com`, see [Auto-update](#auto-update)); it
-  never sends any personal data and can be switched off with **Auto-update** in the **Settings** dialog.
+  never sends any personal data and can be switched off with **Auto-update** in the **Settings** page.
 
-## Dashboard: live telemetry, RAM saver and Logs
+## Dashboard
 
-The **Dashboard** puts everything you touch often on one screen.
+The **Dashboard** is the home page: boost control at the top, live readings below. The header's
+status badge is the one status readout: **Active** (green), **Active · Cooling** (amber while the
+thermal guard is limiting the CPU), **Crash guard active** (red) or **Paused** (grey).
 
-- **Boost card** — one master switch turns boosting on or off, the **Safe / Turbo** segment picks the
-  profile, and the active preset name sits next to it. The header's status badge is the single status
-  readout: **Active** (green), **Active · Cooling** (amber while the thermal guard is limiting the
-  CPU), **Crash guard active** (red) or **Paused** (grey).
-- **Live telemetry** — CPU load, CPU temperature and memory use with a 60-second sparkline each,
-  drawn once per second. The CPU and memory lines use the neutral blue accent; the temperature line
-  and reading are green normally, amber once the chip is within 8 °C of the throttle limit and red at
-  or above it, with a faint line marking the limit. Without a sensor the temperature column reads
-  "No sensor" (or "Needs admin").
-- **RAM saver** — **Free up RAM** trims the working set of background apps (never the foreground app,
-  Optimizer itself, tiny processes or protected system processes) and purges the standby list, so
-  cached file data is dropped. Nothing is closed and nothing is changed permanently. **Auto** frees
-  memory by itself once use reaches the threshold — **−** / **+** step it between 60 % and 90 %
-  (default 75 %), with a 60-second cooldown — and the last cleanup's freed amount and time are shown
-  under the bar. Stored in `settings.ini` (`RamSaverAuto`, `RamSaverThreshold`).
-- **System tweaks** — power plan and timer values, plus plain switches for **Game Mode + DVR off**,
-  **Foreground priority** and **Crash guard**.
-- **Thermal guard** — the one place with the switch and the limit: live temperature, status
-  (**Armed**, **Throttled · cooling**, **Standby**, **Load guard**, **Off**, or **Sensor needs admin**),
-  and the "Throttles at 88 °C, resumes at 80 °C" line.
-- **Active app** — the foreground app with a sentence-case badge: **Not boosted**,
-  **Boosted · Above normal / High**, **Profile · name** or **Elevated app**.
+- **Performance Mode** — the card at the top: one master switch turns boosting on or off, the
+  **Safe / Turbo** segment picks the profile, and the active preset name and the last applied action
+  are shown underneath (plus a notice line when an auto rule, the hotkey or a per-app profile changed
+  something). Turning the master switch off restores every Windows setting Optimizer changed.
+- **System Monitoring** — five tiles, each with the current reading and a 60-second animated chart,
+  drawn from real data only: **CPU Usage**, **CPU Temp**, **GPU Usage**, **GPU Temp** and **RAM**
+  (used / total and percentage). The CPU and RAM lines use the neutral blue accent; temperature lines
+  are green normally, amber once the chip is within 8 °C of the throttle limit and red at or above
+  it, with a faint line marking the limit. Without a sensor the temperature tiles say **No sensor**
+  or **Needs admin**; when no GPU counter or sensor is available the GPU tiles say **Unavailable**
+  instead of guessing. GPU utilisation comes from the Windows "GPU Engine" performance counters (or
+  `nvidia-smi` when those are unavailable); GPU temperature comes from hardware-monitor sensors or
+  `nvidia-smi`.
+- **System Tweaks** — five hairline rows, each with its own switch and a short description:
+  **Power Plan**, **System Timer** (1.0 ms timer in Turbo), **Game Mode** (Game Mode + DVR off),
+  **Foreground Priority** (boost the app in front) and **Crash Guard**. Turning a switch off reverts
+  just that tweak immediately; turning it back on re-applies it (stored as `TweakPowerPlan`,
+  `TweakTimer`, `GameTweaks`, `BoostForeground`, `CrashGuard`).
+- **Thermal Guard** — live CPU temperature, status (**Armed**, **Throttled · cooling**, **Standby**,
+  **Load guard**, **Off**, or **Sensor needs admin**), the throttle limit stepper (70–95 °C) and
+  what the cooling cap is doing right now. Status is shown live in the Thermal Guard card.
+- **Memory Optimizer** — current RAM use, available memory, a **Clean Memory** button that trims the
+  working set of background apps (never the foreground app, Optimizer itself, tiny or protected
+  processes) and purges the standby list, plus an **Auto** switch and threshold stepper (60–90 %,
+  default 75 %) with a 60-second cooldown. Nothing is closed and nothing changes permanently. Stored
+  as `RamSaverAuto`, `RamSaverThreshold`.
+- **Active app** — the foreground app with its badge: **Not boosted**, **Boosted · Above normal /
+  High**, **Profile · name**, **Paused for this app** or **Elevated app**.
+- Without administrator rights a banner under the header says what is limited and offers **Restart
+  as administrator**.
 
-The **Logs** page keeps the thermal guard history: peak temperature today (red at 90 °C or more, amber
-from 80 °C), every engage and release event with time and temperature (e.g.
-"Thermal guard engaged · 21:14 · 91 °C", newest first, last 20 kept), **Clear events**, and the
-**Crash reports** button. The log lives in `%APPDATA%\Optimizer\telemetry.ini`. The **App profiles**
-and **Settings** sidebar entries open their dialogs.
+## Logs
+
+The **Logs** page has two tabs and three actions:
+
+- **Activity** — every operation Optimizer ran for you: date/time, operation, status (**OK**,
+  **Failed**, **Warning** or **Info**) and detail or error text. Newest first; the last 200 entries
+  are kept in `%APPDATA%\Optimizer\activity.log`.
+- **Thermal events** — peak temperature today (red at 90 °C or more, amber from 80 °C) and every
+  Thermal Guard engage/release event with time and temperature (e.g. "Thermal guard engaged · 21:14 ·
+  91 °C", newest first, last 20 kept). Stored in `%APPDATA%\Optimizer\telemetry.ini`.
+- **Export logs** saves the activity history to a `.txt` file; **Clear logs** clears the open tab
+  (clearing thermal events keeps today's peak); **Crash reports** opens the crash-guard incident list;
+  the **Update history** link opens the installed-update list.
 
 ## Presets
 
-The **Presets** page in the sidebar holds four ready-made presets plus your own. Click a row to apply
-the whole bundle in one step (and switch boosting on); the active row is highlighted and tagged
-**Active** in green. If you change an option by hand, the tag turns off until the settings match a
-preset again.
+The **Presets** page holds four ready-made presets plus your own. Each card shows the preset name, its
+mode and **impact** label (Low / Moderate / High), a short description and an **Apply** button that
+switches to the whole bundle in one step (and switches boosting on); the active card is highlighted
+and tagged **Active** in green. If you change an option by hand, the tag turns off until the settings
+match a preset again. The old 1.7.x names (**Everyday**, **Creative**, **Quiet**) are migrated
+automatically on load.
 
-| Built-in | Mode | Thermal guard | Game Mode + DVR off | Foreground boost |
-|---|---|---|---|---|
-| **Everyday** | Safe | on, 88 °C | on | on |
-| **Gaming** | Turbo | on, 88 °C | on | on |
-| **Creative** | Turbo | on, 90 °C | off | on |
-| **Quiet** | Safe | on, 78 °C | off | off |
+| Built-in | Mode | Thermal guard | Game Mode + DVR off | Foreground boost | Impact |
+|---|---|---|---|---|---|
+| **Balanced** | Safe | on, 88 °C | on | on | Moderate |
+| **Gaming** | Turbo | on, 88 °C | on | on | High |
+| **Performance** | Turbo | on, 90 °C | off | on | High |
+| **Power Saving** | Safe | on, 78 °C | off | off | Low |
 
 ![Presets page](docs/screenshot-presets.png)
 
 **Your own presets**
 
-- Click **+ New preset** at the top of the Presets page.
-- Name it (up to 24 characters), pick Safe or Turbo, toggle Thermal guard, Game Mode + DVR,
-  Foreground priority boost, and set the throttle temperature with the **− / +** stepper (70–95 °C).
-- **Save preset** (or Enter) saves it, applies it immediately and adds a row to the list.
-- **Edit** or **right-click** a custom row to change it; **Delete** removes it (the applied settings
+- Click **+ New preset** at the top of the Presets page (or **New preset** on the empty custom card).
+- Name it (up to 24 characters), give it a description, pick Safe or Turbo, toggle Thermal guard,
+  Game Mode + DVR, Foreground priority boost, and set the throttle temperature with the **− / +**
+  stepper (70–95 °C).
+- **Save preset** (or Enter) saves it, applies it immediately and adds a card to the list.
+- **Edit** or **right-click** a custom card to change it; **Delete** removes it (the applied settings
   stay as they are). Built-in presets cannot be edited or removed.
-- Names must be unique (case-insensitive) and can't reuse a built-in name; up to 12 custom presets.
+- Names must be unique (case-insensitive) and can't reuse a built-in name or **Off**; up to 12 custom
+  presets.
 - Custom presets are stored in `%APPDATA%\Optimizer\presets.ini` and survive restarts. A corrupt or
   hand-edited file is salvaged entry by entry; bad limits are clamped to 70–95 °C.
 
 ![New preset dialog](docs/screenshot-new-preset.png)
 
-## App profiles
+## App Profiles
 
 Profiles let Optimizer follow what you are doing: pick an app and a preset, and whenever that app is in
 front Optimizer applies the preset; when you switch to something else, your previous setup comes back.
 
-- Click **App profiles** in the sidebar to open the manager.
-- Pick the app: **Running apps ▾** opens the list of apps that are open right now (name, window title
-  and memory); click a row to select it. For an app that is not running, **Browse…** opens the standard
-  File Explorer dialog and you choose its `.exe` (a `.lnk` shortcut works too). Then choose a preset
-  chip and press **Add profile**. The exe name is stored without `.exe` (`cs2`, `obs64`),
-  case-insensitively. Rules are saved the moment you add or remove one, so **Done** only closes the
-  dialog.
+- The **App Profiles** page in the sidebar has an **Automatic app profiles** master switch (on by
+  default; off pauses all profile switching and releases an active pause at once) and a list of your
+  profiles. An app that is in front right now is tagged **In front** and its row shows the preset it
+  switches to; the preset is changed with a dropdown on the row (built-ins, your presets, or **Off**
+  to pause optimization for that app). The **✕** removes the profile (the active one resumes your
+  normal setup immediately).
+- **Add an app**: the page lists the apps that are open right now (name, window title) — click one to
+  add it. For an app that is not running, type a program name such as `notepad` or `cs2`, or press
+  **Browse…** and choose its `.exe` (a `.lnk` shortcut works too), then **Add app**. **Refresh**
+  re-scans the running apps. The exe name is stored without `.exe` (`cs2`, `obs64`),
+  case-insensitively; rules are saved the moment you add, change or remove one.
+- An **Off** profile pauses optimization while that app is in front: the preset is dropped (original
+  power plan, timer off, no priority boost) and your saved setup is put back when you leave the app.
 - A profile only acts while boosting is on and the crash guard is not active. While a profile is in
   charge the Active app card's badge reads **Profile · Gaming** (and a notice names the app).
 - Manual changes you make while a profile is active are remembered as your new "normal" setup, so
   switching away restores what you last chose — not the setup from before the profile ran.
-- A rule whose preset was deleted stays in the list but stays dormant until you point it at an
-  existing preset. Removing the rule that is currently active restores your normal setup immediately.
-- Up to 24 rules, stored in `%APPDATA%\Optimizer\profiles.ini` (`[profile]` blocks with `Process=`
+- A profile whose preset was deleted stays in the list but stays dormant until you point it at an
+  existing preset.
+- Up to 24 profiles, stored in `%APPDATA%\Optimizer\profiles.ini` (`[profile]` blocks with `Process=`
   and `Preset=`).
 
-![App profiles dialog](docs/screenshot-profiles.png)
+![App Profiles page](docs/screenshot-app-profiles.png)
 
-## Auto rules, hotkey & Settings
+## Settings, auto rules, hotkey & backup
 
-Click **Settings** in the sidebar to open one dialog that holds every option: **Start with Windows**,
-**Auto-update**, **Crash guard**, the **auto rules** and the **one-key hotkey**. Changes are saved the
-moment you flip a switch or pick a value; **Esc** or the ✕ closes the dialog.
+Click **Settings** in the sidebar to open the Settings page; changes are saved the moment you flip a
+switch or pick a value.
+
+- **Appearance** — **Theme** (Dark / Light) and **Animations**. The light theme uses the same layout on
+  a pale canvas; changing the theme rebuilds the window in place. Stored as `Theme` (`dark` / `light`)
+  and `Animations`.
+- **Startup & behaviour** — **Start with Windows**, **Start minimised in the tray**, **Minimise to
+  tray instead of closing**, **Tray notifications** and **Auto-update**. With minimise-to-tray off,
+  the ✕ button closes Optimizer (and restores Windows settings) as usual.
+- **Performance** — the auto rules and the one-key hotkey described below.
+- **Monitoring** — **Telemetry refresh interval**, stepped with **−** / **+** from 0.5 to 5 seconds
+  (default 1 s). Shorter is smoother and uses a little more CPU. Stored as `TelemetryIntervalMs`.
+- **Backup & import** — **Export .json**, **Export .ini** and **Import backup…** (see below).
+- **Reset** — **Restore Defaults** turns boosting off and writes back the original Windows values, then
+  asks for confirmation (the same button sits at the bottom of the sidebar).
 
 **Auto rules** (off by default)
 
 - Turn on **Follow power source and time** and Optimizer switches presets by itself: a preset when
   the charger is plugged or pulled out (**On battery** / **On AC power** pickers), plus daily
-  **time windows** such as `18:00 - 23:00 · Gaming` or `23:00 - 07:00 · Quiet`. Up to 10
+  **time windows** such as `18:00 - 23:00 · Gaming` or `23:00 - 07:00 · Power Saving`. Up to 10
   windows; a window may cross midnight. **+ Add window** adds another row, the ✕ removes it.
 - A time window beats the power-source rule while it is running. A rule only acts when its result
   changes (or the chosen preset is not the active one yet), so you can still flip **Safe / Turbo**
   by hand afterwards — a manual pick stays until the next rule change.
 - Set a picker to **No change** to ignore that rule. Rules wait while the crash guard is protecting
   the PC and never interrupt an app profile.
-- When a rule fires, the Dashboard's boost card shows a notice like **Auto rule · On battery → Quiet**.
+- When a rule fires, the Dashboard's Performance Mode card shows a notice like **Auto rule · On battery → Power Saving** (and the change is written to the Activity log).
 - Stored in `settings.ini` (`AutoRules`, `RuleBattery`, `RuleAc`, `RuleSchedule`,
   `HotkeyEnabled`, `HotkeyKey`, `HotkeyAction`).
 
@@ -163,16 +207,34 @@ moment you flip a switch or pick a value; **Esc** or the ✕ closes the dialog.
 - Holding the key down does not repeat it, and the hotkey is ignored while one of Optimizer's own
   windows or dialogs is in front.
 
-![Settings dialog](docs/screenshot-settings.png)
+![Settings page](docs/screenshot-settings.png)
 
-![Settings dialog — auto rules and hotkey](docs/screenshot-hotkey.png)
+![Settings page — auto rules and hotkey](docs/screenshot-auto-rules-hotkey.png)
+
+## Backup & import
+
+One backup file carries your preferences, custom presets and app profiles, so you can move to another
+PC or keep a copy before changing things.
+
+- **Export .json** / **Export .ini** write the same data in either format (JSON is indented and easy to
+  read; INI mirrors `settings.ini`). The file also stores the app version and export time.
+- **Import backup…** accepts either format and auto-detects it. A file that is not an Optimizer backup
+  (or is damaged) is rejected with a plain message and nothing changes.
+- Imported preferences are clamped to sane ranges, old preset names are migrated, duplicate or junk
+  presets and profiles are dropped, and custom presets are capped at the store limit. Machine-specific
+  snapshot values (original power plan, registry backups, throttle values, staged update state) are
+  **never** exported or imported — the importing PC's own originals stay intact.
+- After an import Optimizer saves everything, applies the imported preferences to the running engine
+  and updates the window.
+- The Settings page shows the result of the last export/import underneath the buttons, and the action
+  is also written to the Activity log.
 
 ## Crash guard
 
 The crash guard watches the PC while Optimizer runs and, if the machine looks about to freeze or
 blue-screen, it deliberately lowers performance to protect the hardware and writes a report you can
-hand to a repair shop. It is on by default (toggle **Crash guard** in the **System tweaks** card) and
-only reacts to sustained, extreme readings.
+hand to a repair shop. It is on by default (the **Crash Guard** switch in the **System Tweaks** section
+of the Dashboard) and only reacts to sustained, extreme readings.
 
 - **What counts as a crash risk** — every second Optimizer scores CPU load, memory pressure, commit
   charge and CPU temperature. A single extreme value scores high, but the guard engages only when the
@@ -204,22 +266,23 @@ only reacts to sustained, extreme readings.
 ## Auto-update
 
 Optimizer keeps itself current. A few seconds after launch (and then every 6 hours) it asks GitHub
-Releases for the latest version, compares it with the version built into the exe (`v1.7.1` at the
+Releases for the latest version, compares it with the version built into the exe (`v1.8.0` at the
 bottom of the sidebar), and if a newer one exists it downloads `Optimizer.exe` into
 `%APPDATA%\Optimizer\update\` in the background.
 
-- The header pill shows progress: **Downloading v1.7.2 · 42%** → **Update v1.7.2 ready** with a
+- The header pill shows progress: **Downloading v1.8.1 · 42%** → **Update v1.8.1 ready** with a
   **What's new** link and a **Restart & update** button. Clicking the button restarts Optimizer on the
   new version right away.
 - You can ignore it: a downloaded update is installed **silently when you exit** (via ✕ or the tray
   menu) and the new version is used the next time Optimizer starts. A tray notification appears once
-  when an update becomes ready, and the tray tooltip shows `· update 1.7.2 ready`.
+  when an update becomes ready (when **Tray notifications** is on), and the tray tooltip shows
+  `· update 1.8.1 ready`.
 - **What's new panel**: click the update pill (or the **What's new** link on it) to open a small panel under the pill with the release notes from the GitHub release and three choices: **Restart & update**, **Remind me later** and **Skip this version**. **Remind me later** hides the pill and the tray tip for 24 hours; the downloaded update stays on disk but is *not* installed when you exit. **Skip this version** deletes the staged download and stops automatic checks from offering that release again (a newer release is offered as usual). Checking by hand (clicking the version label or tray · Check for updates) clears a skip and ends a snooze, so the release is offered again. Both choices are saved in `settings.ini` (`SkipUpdateVersion`, `SnoozeUntilTicks`).
 - **Update history**: right-click the version label, use the tray menu · **Update history**, or the **Update history** link in the What's new panel. The dialog lists every version Optimizer installed over the exe, with the date and the version it replaced (`%APPDATA%\Optimizer\update-history.ini`, newest first, last 20 installs). The notes and release page are kept in `update\pending.ini`, so the What's new panel still has them after a restart before the update is installed.
 - Every download is verified before it is accepted: SHA-256 checksum against the release's
   `Optimizer.exe.sha256` asset (when present), the exe must report product name `Optimizer` and a
   file version at least as new as the release tag. Anything else is discarded and never run.
-- Click the version label (`v1.7.1`) or tray menu → **Check for updates** to check manually; the
+- Click the version label (`v1.8.0`) or tray menu → **Check for updates** to check manually; the
   pill briefly shows **Up to date** or **Update check failed** (network down, no release published
   yet), and hovering the pill repeats the status message.
 - Switch **Auto-update** off in **Settings** to stop automatic checks entirely: an in-flight download
@@ -242,7 +305,7 @@ bottom of the sidebar), and if a newer one exists it downloads `Optimizer.exe` i
 One command does everything (bump, build, checksum, commit, tag, push, GitHub release):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\release.ps1 -Version 1.7.1 -Notes "What's new in 1.7.1"
+powershell -ExecutionPolicy Bypass -File .\tools\release.ps1 -Version 1.8.0 -Notes "What's new in 1.8.0"
 ```
 
 It needs `gh` logged in (`gh auth status`), `git`, and push access to `g33k-dev-yt/Optimizer`.
@@ -252,12 +315,12 @@ Check for updates), download it, and install it on next exit or via **Restart & 
 Manual equivalent:
 
 1. Bump the version in `src\AssemblyInfo.cs` (`AssemblyVersion` / `AssemblyFileVersion` /
-   `AssemblyInformationalVersion`, e.g. `1.7.1`).
+   `AssemblyInformationalVersion`, e.g. `1.8.0`).
 2. Build: `powershell -ExecutionPolicy Bypass -File .\build.ps1` → `Optimizer.exe`.
 3. Create the checksum file: `(Get-FileHash .\Optimizer.exe -Algorithm SHA256).Hash.ToLower() + "  Optimizer.exe" | Set-Content Optimizer.exe.sha256 -NoNewline -Encoding ascii`.
-4. Publish a GitHub release on `g33k-dev-yt/Optimizer` with tag `v1.7.1` and upload **both**
-   `Optimizer.exe` and `Optimizer.exe.sha256` as release assets (e.g. `gh release create v1.7.1
-   .\Optimizer.exe .\Optimizer.exe.sha256 --repo g33k-dev-yt/Optimizer --title "Optimizer 1.7.1"`).
+4. Publish a GitHub release on `g33k-dev-yt/Optimizer` with tag `v1.8.0` and upload **both**
+   `Optimizer.exe` and `Optimizer.exe.sha256` as release assets (e.g. `gh release create v1.8.0
+   .\Optimizer.exe .\Optimizer.exe.sha256 --repo g33k-dev-yt/Optimizer --title "Optimizer 1.8.0"`).
 
 The feed is `https://api.github.com/repos/g33k-dev-yt/Optimizer/releases/latest`; the updater looks
 for assets literally named `Optimizer.exe` and `Optimizer.exe.sha256`. Set the environment variable
@@ -296,20 +359,25 @@ default, or `D:\Apps\Optimizer.exe` if that disk already has an `Apps` folder. O
 - **Lives in the Apps folder** — on launch the exe makes sure it runs from
   `<drive>:\Apps\Optimizer.exe` (see [Where Optimizer lives](#where-optimizer-lives-apps-folder)), and
   both the autostart task and auto-update follow it there automatically.
-- **Starts with Windows** — toggle in **Settings**. Autostart is a Task Scheduler logon task named
-  `Optimizer` with the highest run level (`Optimizer.exe --autostart`), so it starts elevated and
-  minimised to the tray **without** a UAC prompt at logon; a Run-key entry cannot do that for an admin
-  app. Switching the toggle off deletes the task.
-- **Lives in the tray** — the title-bar **–** button and a left click on **✕** hide the window to the tray and boosting
-  continues; double-click the tray icon (or the hotkey, if set to **Show / hide Optimizer**) to reopen,
-  right-click the tray icon for quick actions (Boost on/off, Safe/Turbo, Restore Windows defaults,
-  Check for updates, Update history, Exit). **Right-click the ✕** button for a small menu:
-  **Exit Optimizer** quits completely (restoring your Windows settings), **Hide to the tray** does
-  the same as a left click. A left click on **✕** never exits — it only hides.
-- **Auto rules** — optional, off by default, in **Settings**: follow the power source (Safe on
-  battery, Turbo on AC) and daily time windows; the card shows the rule that last fired.
-- **One-key hotkey** — optional, off by default, in **Settings**: a single global key that
-  toggles boost, shows/hides the window or moves to the next preset. Safe keys only.
+- **Starts with Windows** — **Start with Windows** in **Settings**. Autostart is a Task Scheduler
+  logon task named `Optimizer` with the highest run level (`Optimizer.exe --autostart`), so it starts
+  elevated and minimised to the tray **without** a UAC prompt at logon; a Run-key entry cannot do that
+  for an admin app. Switching the toggle off deletes the task. **Start minimised in the tray** makes a
+  normal launch stay in the tray too (the window still opens on the very first run).
+- **Lives in the tray** — the title-bar **–** button always hides the window to the tray and boosting
+  continues. With **Minimise to tray instead of closing** on (default), a left click on **✕** hides to
+  the tray as well; with it off, **✕** closes Optimizer and restores Windows settings. Double-click the
+  tray icon (or the hotkey, if set to **Show / hide Optimizer**) to reopen, right-click the tray icon
+  for quick actions (Boost on/off, Safe/Turbo, Restore Windows defaults, Check for updates, Update
+  history, Exit). **Right-click the ✕** button for a small menu: **Exit Optimizer** quits completely
+  (restoring your Windows settings), **Hide to the tray** does the same as a left click.
+- **Auto rules** — optional, off by default, in **Settings → Performance**: follow the power source
+  (Safe on battery, Turbo on AC) and daily time windows; the Performance Mode card shows the rule
+  that last fired.
+- **One-key hotkey** — optional, off by default, in **Settings → Performance**: a single global key
+  that toggles boost, shows/hides the window or moves to the next preset. Safe keys only.
+- **Theme & motion** — **Settings → Appearance**: dark (default) or light theme, and subtle animations
+  that can be switched off.
 - **Single instance** — launching `Optimizer.exe` again just brings the existing window to the front.
 - **Exit restores everything** — power plan, CPU limits, registry tweaks and priorities go back
   to their original values. If the process is ever killed, the saved snapshot is used to clean
@@ -320,15 +388,16 @@ default, or `D:\Apps\Optimizer.exe` if that disk already has an `Apps` folder. O
 1. Double-click `Optimizer.exe` and accept the UAC prompt (it always runs as administrator). If the
    exe is not in an `Apps` folder yet (for example it was downloaded to `Downloads`), this first
    launch moves it to `C:\Apps\Optimizer.exe` (or an existing `D:\Apps\...`) and runs it from there.
-2. Pick **Safe** or **Turbo** on the Dashboard (the switch on the right turns boosting on or off).
+2. Pick **Safe** or **Turbo** on the Dashboard (the switch on the right turns boosting on or off), or
+   apply a preset on the **Presets** page.
 3. Leave it running — it sits in the tray and starts with Windows.
 
 To exit completely: **right-click** the **✕** in the window's title bar → **Exit Optimizer**, or
-right-click the tray icon → **Exit Optimizer**. A normal left click on **✕** only hides the
-window to the tray (a hint at the bottom of the sidebar reminds you: `Right-click ✕ to exit`).
+right-click the tray icon → **Exit Optimizer**. By default a normal left click on **✕** only hides the
+window to the tray (turn **Minimise to tray instead of closing** off in Settings to change that).
 
-To tune it: click **Settings** in the sidebar for Start with Windows, Auto-update, Crash guard, auto
-rules and the hotkey.
+To tune it: open **Settings** in the sidebar for theme, animations, startup and tray behaviour,
+Auto-update, auto rules, the hotkey, the telemetry interval, backup & import and restore defaults.
 
 ## Building from source
 
@@ -390,6 +459,8 @@ Section 16 covers 1.7.0: the 60-second telemetry history (oldest-first samples, 
 
 Section 17 covers 1.7.1: the Apps folder rule (drive-root `X:\Apps`, direct or in a subfolder, case-insensitive; non-root `Apps` folders and everything else are rejected), the copy target `<Apps>\Optimizer.exe`, choosing an existing `Apps` folder (current drive, then system drive, then any other disk, else `<system drive>\Apps`), relaunch arguments (original flags kept, old relocation pairs dropped, paths with spaces quoted, `--moved-from` / `--moved-pid` appended), keeping build checkouts (next to `build.ps1`) while still moving, never replacing a newer `Apps` copy with an older download, and the not-in-Apps check that triggers the move.
 
+Section 18 covers 1.8.0: the renamed built-in presets (Balanced, Gaming, Performance, Power Saving) with descriptions and impact labels plus migration of the old names (Everyday, Creative, Quiet) in settings, app profiles and schedules; the new preference defaults, round-trip and junk sanitising (theme, animations, minimise-to-tray, notifications, start-minimised, telemetry interval clamped to 0.5–5 s, per-tweak switches, automatic profiles); the per-tweak switches (turning the timer, power plan, Game Mode or foreground boost off reverts just that tweak, turning it back on re-applies it); the **Off** app profile (pauses optimization while its app is in front, no flapping, another profile takes over, leaving resumes the saved base, turning automatic profiles off or removing the rule releases the pause); the activity log (newest first, field cleaning, plain-text export format, reload, 200-entry cap, clear); the MiniJson parser/quoter (objects, arrays, escapes, numbers, broken input, safe quoting); backup & import (machine snapshot and transient values never exported, JSON and INI round-trips agree, import restores preferences, presets and profiles without snapshot state, broken/foreign files rejected with a message, old names migrated, values clamped, duplicates and junk dropped, custom presets capped, importing re-applies to the live engine including turning everything back off); and the GPU helpers (engine-instance grouping across processes, key ignoring the process id, utilisation summing/clamping to 100, `nvidia-smi` parsing with `N/A` staying unknown, metric ring history with NaN gaps).
+
 ### Debug tracing
 
 Set the environment variable `OPTIMIZER_DEBUG=1` before launching to append a trace to
@@ -400,30 +471,38 @@ Set the environment variable `OPTIMIZER_DEBUG=1` before launching to append a tr
 ```
 Optimizer\
   Optimizer.exe         compiled app
-  ROADMAP.md            planned releases (1.4.0–1.7.1 shipped, next: 1.8.0)
+  ROADMAP.md            planned releases (1.4.0–1.8.0 shipped, next: 1.9.0)
   build.ps1             one-command build
   app.manifest          PerMonitorV2 DPI aware, requireAdministrator
   assets\icon.ico       app + tray icon (generated)
-  docs\screenshot-safe.png            Dashboard (boost control, telemetry, RAM saver, thermal guard)
-  docs\screenshot-presets.png         Presets page
-  docs\screenshot-logs.png            Logs page (peak temperature + thermal guard history)
-  docs\screenshot-new-preset.png      "New preset" dialog
-  docs\screenshot-profiles.png        "App profiles" dialog
-  docs\screenshot-update-panel.png    "What's new" panel under the update pill
-  docs\screenshot-update-history.png  "Update history" dialog
-  docs\screenshot-settings.png        "Settings" dialog (general + auto rules)
-  docs\screenshot-hotkey.png          "Settings" dialog (auto rules + hotkey)
-  docs\screenshot-close-menu.png      right-click menu on the title-bar ✕
-  docs\screenshot-auto-rules.png      Dashboard with a notice line (auto rule / RAM saver)
+  docs\screenshot-dashboard.png        Dashboard (Performance Mode, monitoring tiles, tweaks, Thermal Guard, Memory Optimizer)
+  docs\screenshot-light.png            Dashboard in the light theme
+  docs\screenshot-presets.png          Presets page
+  docs\screenshot-new-preset.png       "New preset" dialog
+  docs\screenshot-app-profiles.png     App Profiles page
+  docs\screenshot-logs.png             Logs page (Activity / Thermal events)
+  docs\screenshot-settings.png         Settings page (top: appearance + startup)
+  docs\screenshot-auto-rules-hotkey.png  Settings page (auto rules + hotkey)
+  docs\screenshot-crash-reports.png    "Crash reports" dialog
+  docs\screenshot-update-panel.png     "What's new" panel under the update pill
+  docs\screenshot-update-history.png   "Update history" dialog
+  docs\screenshot-close-menu.png       right-click menu on the title-bar ✕
+  docs\screenshot-non-admin.png        Banner shown when not running as administrator
+  docs\screenshot-auto-rule-notice.png Dashboard with a notice line (auto rule / RAM saver)
   tools\make-icon.ps1   icon generator (System.Drawing)
   tools\release.ps1     one-command release: bump version, build, checksum, tag, push, gh release
   src\
-    AssemblyInfo.cs     product name + version (1.7.1) used by the updater
+    AssemblyInfo.cs     product name + version (1.8.0) used by the updater
     AppLocation.cs      keeps the exe in <drive>:\Apps\Optimizer.exe (move on launch, cleanup, relaunch args)
     Native.cs           P/Invoke (process priority, timer, CPU/memory sampling)
-    Settings.cs         settings.ini (incl. RAM saver keys) + snapshot of original system values
-    Presets.cs          Preset model, built-in presets, custom preset store (presets.ini)
-    Profiles.cs         App profile model + profiles.ini store
+    Settings.cs         settings.ini (incl. 1.8.0 preferences: theme, animations, tray, notifications, telemetry interval, per-tweak switches, automatic profiles) + snapshot of original system values
+    Presets.cs          Preset model (name, description, impact), built-ins Balanced/Gaming/Performance/Power Saving, legacy-name map, custom preset store (presets.ini)
+    Profiles.cs         App profile model (incl. Off profiles) + profiles.ini store
+    ActivityLog.cs      activity history (activity.log, last 200 actions, plain-text export)
+    BackupService.cs    export/import of settings, custom presets and app profiles as JSON or INI (MiniJson based)
+    DetectedApps.cs     running apps (process name, window title, pid) for the App Profiles page
+    GpuReader.cs        real GPU utilisation ("GPU Engine" perf counters or nvidia-smi) and temperature readers, MetricRing
+    MiniJson.cs         tiny JSON parser/quoter used by backups
     Telemetry.cs        CPU load, RAM, commit charge, foreground app, CPU temperature reader
     BoostEngine.cs      all tweaks: power plans, priority, Game Mode/DVR, timer, thermal guard, app profiles, crash guard, restore, ApplyPreset
     CrashGuard.cs       risk detector, system sampler, process snapshots, CPU cap, CrashLog
@@ -432,16 +511,16 @@ Optimizer\
     Sparkline.cs        lightweight line chart control used by the telemetry card
     RamSaver.cs         RAM saver: background working-set trim, standby purge, auto-free threshold rules
     UpdateService.cs    GitHub Releases check (notes from the feed), verified download, staged update, skip/snooze, apply helper launch
-    Ui.cs               flat palette, card, toggle switch, mode segment, preset chip (app profiles dialog), buttons
+    Ui.cs               theme tokens (Theme/Palette: dark + light), factories, GlassCard, GlassButton, ToggleSwitch, ModeSegment, Dropdown, PresetChipView
     PresetDialog.cs     create / edit preset dialog
-    ProfilesDialog.cs   app profiles manager dialog
     ReportsDialog.cs    crash reports list dialog
     UpdateHistory.cs    installed-update history store (update-history.ini)
     UpdateHistoryDialog.cs  "Update history" dialog
     AutoRules.cs        auto-rule model: power source + daily time windows, schedule parsing/formatting, pure rule evaluation
     Hotkeys.cs          global hotkey helpers: key safety/naming, auto-pick, RegisterHotKey wrappers, repeat guard, foreground check
-    SettingsDialog.cs   "Settings" dialog: general toggles, auto rules editor, one-key hotkey capture (built in code)
-    MainWindow.cs       flat sidebar window: Dashboard (boost, telemetry, RAM saver, system tweaks, thermal guard, active app), Presets page, Logs page, update pill + What's new panel, admin banner, ✕ hide/right-click menu, auto-rule and hotkey handling (built in code)
+    MainWindow.cs       window shell: borderless window, sidebar (vector logo, nav, Restore Defaults, version), header, update pill + What's new panel, admin banner, ✕ right-click menu, auto-rule and hotkey handling, tray hooks, UI timer
+    MainWindow.Dashboard.cs  Dashboard page: Performance Mode card, five monitoring tiles with charts, System Tweaks switches, Thermal Guard card, Memory Optimizer card, Active app card
+    MainWindow.Pages.cs  Presets page, App Profiles page, Logs page (Activity / Thermal events), Settings page (appearance, startup, auto rules + hotkey, monitoring, backup & import, reset)
     Program.cs          single instance, tray icon, autostart, Apps-folder relocation hook, --apply-update helper, global exception logging, shutdown restore
     SelfTest.cs         headless engine + updater + crash guard verification (--selftest <log>)
     Diag.cs             opt-in trace log

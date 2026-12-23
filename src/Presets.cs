@@ -16,6 +16,8 @@ namespace Optimizer
         public int ThermalLimit = 88;       // degrees C
         public bool GameTweaks = true;
         public bool BoostForeground = true;
+        public bool Off;                    // special "Off" rule: pause optimization while an app is in front
+        public string Description = "";     // short plain-language description (built-ins ship with one)
 
         public Preset() { }
 
@@ -28,7 +30,10 @@ namespace Optimizer
 
         public Preset Clone()
         {
-            return new Preset(Name, BuiltIn, Mode, ThermalGuard, ThermalLimit, GameTweaks, BoostForeground);
+            Preset c = new Preset(Name, BuiltIn, Mode, ThermalGuard, ThermalLimit, GameTweaks, BoostForeground);
+            c.Description = Description;
+            c.Off = Off;
+            return c;
         }
 
         public Preset CopySettingsFrom(Preset other)
@@ -43,6 +48,7 @@ namespace Optimizer
         {
             get
             {
+                if (Off) return "off";
                 return (Mode == "turbo" ? "t" : "s") + "|" + (ThermalGuard ? "1" : "0") + "|"
                     + ThermalLimit.ToString(CultureInfo.InvariantCulture) + "|"
                     + (GameTweaks ? "1" : "0") + "|" + (BoostForeground ? "1" : "0");
@@ -53,11 +59,46 @@ namespace Optimizer
         {
             get
             {
+                if (Off) return "Optimization is paused while this app is in front";
                 string mode = Mode == "turbo" ? "Turbo" : "Safe";
                 string guard = ThermalGuard ? ("throttle at " + ThermalLimit + "\u00B0C") : "thermal guard off";
                 string game = GameTweaks ? "Game Mode on, DVR off" : "capture settings left alone";
                 string fg = BoostForeground ? "foreground priority boost" : "no priority boost";
                 return mode + " \u00B7 " + guard + " \u00B7 " + game + " \u00B7 " + fg;
+            }
+        }
+
+        /// <summary>Plain-language description: the built-in text, or one generated from the options for custom presets.</summary>
+        public string Describe()
+        {
+            if (Off) return "Pauses optimization and returns Windows to its own settings while this app is in front.";
+            if (!string.IsNullOrEmpty(Description)) return Description;
+            if (Mode == "turbo")
+                return "Turbo power plan with the 1 ms timer" + (BoostForeground ? " and foreground priority boost" : "") + ".";
+            return "Safe boost with " + (GameTweaks ? "Game Mode on" : "game settings left alone") + (BoostForeground ? " and foreground priority boost." : " and no priority boost.");
+        }
+
+        /// <summary>Performance-impact wording for the preset card ("Low", "Moderate", "High").</summary>
+        public string Impact
+        {
+            get
+            {
+                if (Off) return "Paused";
+                if (Mode == "turbo") return "High";
+                if (!GameTweaks && !BoostForeground) return "Low";
+                return "Moderate";
+            }
+        }
+
+        /// <summary>Zero-based level of the impact label, used to colour it.</summary>
+        public int ImpactLevel
+        {
+            get
+            {
+                if (Off) return 0;
+                if (Mode == "turbo") return 2;
+                if (!GameTweaks && !BoostForeground) return 0;
+                return 1;
             }
         }
     }
@@ -68,13 +109,70 @@ namespace Optimizer
         public const int MaxCustom = 12;
         public const int MaxNameLength = 24;
 
+        /// <summary>Preset name used by per-app profiles to pause optimization while an app is in front.</summary>
+        public const string OffName = "Off";
+
+        public static bool IsOffName(string name)
+        {
+            return string.Equals(PresetStore.CleanName(name), OffName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>The pseudo preset returned when resolving "Off".</summary>
+        public static Preset OffPreset()
+        {
+            Preset p = new Preset(OffName, true, "safe", true, 88, false, false);
+            p.Off = true;
+            p.Description = "Pauses optimization and returns Windows to its own settings while this app is in front.";
+            return p;
+        }
+
         public static List<Preset> BuiltIns()
         {
             List<Preset> list = new List<Preset>();
-            list.Add(new Preset("Everyday", true, "safe", true, 88, true, true));
-            list.Add(new Preset("Gaming", true, "turbo", true, 88, true, true));
-            list.Add(new Preset("Creative", true, "turbo", true, 90, false, true));
-            list.Add(new Preset("Quiet", true, "safe", true, 78, false, false));
+            Preset balanced = new Preset("Balanced", true, "safe", true, 88, true, true);
+            balanced.Description = "Daily driver: steady performance, thermal guard on and Game Mode enabled.";
+            Preset gaming = new Preset("Gaming", true, "turbo", true, 88, true, true);
+            gaming.Description = "Turbo power plan and 1 ms timer for smoother frame pacing, with the thermal guard watching.";
+            Preset performance = new Preset("Performance", true, "turbo", true, 90, false, true);
+            performance.Description = "Maximum headroom for heavy workloads; Windows game capture settings are left untouched.";
+            Preset saving = new Preset("Power Saving", true, "safe", true, 78, false, false);
+            saving.Description = "Keeps things cool and quiet on battery: no timer change, no priority boost, earlier thermal limit.";
+            list.Add(balanced);
+            list.Add(gaming);
+            list.Add(performance);
+            list.Add(saving);
+            return list;
+        }
+
+        /// <summary>Names used by earlier versions, mapped to the current built-in names.</summary>
+        public static string CanonicalName(string name)
+        {
+            string n = CleanName(name);
+            if (n.Length == 0) return "";
+            if (string.Equals(n, "Everyday", StringComparison.OrdinalIgnoreCase)) return "Balanced";
+            if (string.Equals(n, "Creative", StringComparison.OrdinalIgnoreCase)) return "Performance";
+            if (string.Equals(n, "Quiet", StringComparison.OrdinalIgnoreCase)) return "Power Saving";
+            return n;
+        }
+
+        /// <summary>True when the name is a built-in name of an older version (Everyday / Creative / Quiet).</summary>
+        public static bool IsLegacyName(string name)
+        {
+            string n = CleanName(name);
+            return string.Equals(n, "Everyday", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(n, "Creative", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(n, "Quiet", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Built-in names plus legacy aliases and "Off": names a custom preset must not take.</summary>
+        public static List<string> ReservedNames()
+        {
+            List<string> list = new List<string>();
+            foreach (Preset p in BuiltIns()) list.Add(p.Name);
+            list.Add("Everyday");
+            list.Add("Creative");
+            list.Add("Quiet");
+            list.Add(OffName);
             return list;
         }
 

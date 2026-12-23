@@ -5,19 +5,21 @@ using System.Text;
 
 namespace Optimizer
 {
-    /// <summary>One rule: when this process is in the foreground, apply this preset.</summary>
+    /// <summary>One rule: when this process is in the foreground, apply this preset (or "Off" to pause optimization).</summary>
     public sealed class AppProfile
     {
         public string Process = "";   // normalised exe name without ".exe", e.g. "cs2"
-        public string Preset = "";    // preset name (built-in or custom)
+        public string Preset = "";    // preset name (built-in, custom) or "Off"
 
         public AppProfile() { }
 
         public AppProfile(string process, string preset)
         {
             Process = AppProfileStore.CleanProcess(process);
-            Preset = PresetStore.CleanName(preset);
+            Preset = AppProfileStore.CleanPresetName(preset);
         }
+
+        public bool IsOff { get { return AppProfileStore.IsOff(Preset); } }
     }
 
     /// <summary>Per-app profiles stored in profiles.ini next to settings.ini.</summary>
@@ -64,6 +66,21 @@ namespace Optimizer
             return string.Equals(CleanProcess(a), CleanProcess(b), StringComparison.OrdinalIgnoreCase);
         }
 
+        public static bool IsOff(string preset)
+        {
+            return PresetStore.IsOffName(preset);
+        }
+
+        /// <summary>Cleans a preset name for a rule: keeps "Off", migrates renamed built-ins, trims the rest.</summary>
+        public static string CleanPresetName(string raw)
+        {
+            string n = PresetStore.CleanName(raw);
+            if (n.Length == 0) return "";
+            if (PresetStore.IsOffName(n)) return PresetStore.OffName;
+            if (PresetStore.IsLegacyName(n)) return PresetStore.CanonicalName(n);
+            return n;
+        }
+
         public static List<AppProfile> Load()
         {
             List<AppProfile> list = new List<AppProfile>();
@@ -88,7 +105,7 @@ namespace Optimizer
                     string k = line.Substring(0, eq).Trim();
                     string v = line.Substring(eq + 1).Trim();
                     if (k == "Process") cur.Process = CleanProcess(v);
-                    else if (k == "Preset") cur.Preset = PresetStore.CleanName(v);
+                    else if (k == "Preset") cur.Preset = CleanPresetName(v);
                 }
                 AddIfValid(list, cur);
             }
@@ -122,7 +139,7 @@ namespace Optimizer
                     {
                         if (p == null) continue;
                         string proc = CleanProcess(p.Process);
-                        string preset = PresetStore.CleanName(p.Preset);
+                        string preset = CleanPresetName(p.Preset);
                         if (proc.Length == 0 || preset.Length == 0) continue;
                         if (!seen.Add(proc)) continue;
                         if (count >= MaxProfiles) break;
@@ -141,16 +158,23 @@ namespace Optimizer
             catch { return false; }
         }
 
-        /// <summary>Resolves a preset name against the built-ins and the user's custom presets (case-insensitive).</summary>
+        /// <summary>
+        /// Resolves a preset name against "Off", the built-ins (including legacy aliases such as "Quiet")
+        /// and the user's custom presets (case-insensitive).
+        /// </summary>
         public static Preset Resolve(string name, List<Preset> customs)
         {
             if (string.IsNullOrEmpty(name)) return null;
+            string n = PresetStore.CleanName(name);
+            if (n.Length == 0) return null;
+            if (PresetStore.IsOffName(n)) return PresetStore.OffPreset();
+            string canon = PresetStore.CanonicalName(n);
             foreach (Preset p in PresetStore.BuiltIns())
-                if (string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) return p;
+                if (string.Equals(p.Name, canon, StringComparison.OrdinalIgnoreCase)) return p;
             if (customs != null)
             {
                 foreach (Preset p in customs)
-                    if (string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) return p;
+                    if (string.Equals(p.Name, n, StringComparison.OrdinalIgnoreCase) || string.Equals(p.Name, canon, StringComparison.OrdinalIgnoreCase)) return p;
             }
             return null;
         }

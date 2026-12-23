@@ -80,6 +80,8 @@ namespace Optimizer
             if (AppLocation.TryRelocate(args, out relocateExit)) return relocateExit;
 
             settings = Settings.Load();
+            Theme.Apply(settings.Theme);
+            Theme.Animations = settings.Animations;
             engine = new BoostEngine(settings);
 
             bool created;
@@ -105,6 +107,7 @@ namespace Optimizer
             // keep the autostart entry in sync with the saved preference
             ApplyAutostartSetting(settings.Autostart);
 
+            if (settings.StartMinimized) minimized = true;
             if (settings.FirstRun) minimized = false;
             if (elevatedLaunch) minimized = true;
 
@@ -378,6 +381,7 @@ namespace Optimizer
         {
             try
             {
+                if (settings != null && !settings.Notifications) return;
                 if (tray != null) tray.ShowBalloonTip(4000, title, text, WinForms.ToolTipIcon.None);
             }
             catch { }

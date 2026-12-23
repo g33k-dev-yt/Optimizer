@@ -138,6 +138,24 @@ namespace Optimizer
             return list;
         }
 
+        /// <summary>
+        /// Renames renamed built-in presets inside a stored schedule (Everyday -> Balanced, Creative -> Performance,
+        /// Quiet -> Power Saving). The stored text is left untouched unless a rename actually happened.
+        /// </summary>
+        public static string MigrateSchedule(string schedule)
+        {
+            if (string.IsNullOrEmpty(schedule)) return schedule ?? "";
+            List<ScheduleWindow> windows = ParseSchedule(schedule);
+            if (windows.Count == 0) return schedule;
+            bool changed = false;
+            for (int i = 0; i < windows.Count; i++)
+            {
+                string canon = PresetStore.CanonicalName(windows[i].Preset);
+                if (!string.Equals(canon, windows[i].Preset, StringComparison.Ordinal)) { windows[i].Preset = canon; changed = true; }
+            }
+            return changed ? FormatSchedule(windows) : schedule;
+        }
+
         public static string FormatSchedule(IEnumerable<ScheduleWindow> windows)
         {
             if (windows == null) return "";

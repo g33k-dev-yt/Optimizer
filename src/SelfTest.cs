@@ -439,7 +439,7 @@ namespace Optimizer
 
                 List<AppProfile> writeRules = new List<AppProfile>();
                 writeRules.Add(new AppProfile("cs2.exe", "Gaming"));
-                writeRules.Add(new AppProfile("CS2", "Quiet"));     // duplicate of cs2: dropped
+                writeRules.Add(new AppProfile("CS2", "Power Saving")); // duplicate of cs2: dropped
                 writeRules.Add(new AppProfile("obs64", "   "));     // no preset: dropped
                 writeRules.Add(new AppProfile("chrome", "Late night"));
                 Check("profiles saved", AppProfileStore.Save(writeRules), "");
@@ -451,14 +451,15 @@ namespace Optimizer
                 eng.SetPresetResolver(delegate(string name) { return AppProfileStore.Resolve(name, loaded); });
                 List<AppProfile> rules = new List<AppProfile>();
                 rules.Add(new AppProfile("cs2.exe", "Gaming"));
-                rules.Add(new AppProfile("chrome.exe", "Quiet"));
+                rules.Add(new AppProfile("chrome.exe", "Quiet")); // legacy alias: stored as Power Saving
                 rules.Add(new AppProfile("obs64.exe", "No such preset"));
                 bool rulesSaved = eng.SetProfiles(rules);
                 Check("engine stores profiles", rulesSaved && eng.GetProfiles().Count == 3 && eng.GetProfiles()[0].Process == "cs2" && eng.GetProfiles()[0].Preset == "Gaming", eng.GetProfiles().Count.ToString());
+                Check("legacy preset names in profiles are migrated", eng.GetProfiles()[1].Preset == "Power Saving" && eng.GetProfiles()[1].IsOff == false, eng.GetProfiles()[1].Preset);
 
-                eng.ApplyPreset(builtIns[0]); // Everyday: safe, guard, 88 C, game tweaks, fg boost
+                eng.ApplyPreset(builtIns[0]); // Balanced: safe, guard, 88 C, game tweaks, fg boost
                 BoostState b0 = eng.GetState();
-                Check("base preset is Everyday", b0.Enabled && !b0.Turbo && b0.ThermalGuard && b0.ThermalLimit == 88 && b0.GameTweaks && b0.BoostForeground && b0.ActiveProfileApp == "", "");
+                Check("base preset is Balanced", b0.Enabled && !b0.Turbo && b0.ThermalGuard && b0.ThermalLimit == 88 && b0.GameTweaks && b0.BoostForeground && b0.ActiveProfileApp == "", "");
 
                 eng.SimulateForeground("cs2.exe", 424242);
                 BoostState p1 = eng.GetState();
@@ -467,7 +468,7 @@ namespace Optimizer
 
                 eng.SimulateForeground("chrome", 424243);
                 BoostState p2 = eng.GetState();
-                Check("second profile takes over directly", p2.Enabled && !p2.Turbo && p2.ThermalLimit == 78 && !p2.GameTweaks && !p2.BoostForeground && p2.ActiveProfileApp == "chrome" && p2.ActiveProfilePreset == "Quiet", "limit=" + p2.ThermalLimit + " profile=" + p2.ActiveProfileApp);
+                Check("second profile takes over directly", p2.Enabled && !p2.Turbo && p2.ThermalLimit == 78 && !p2.GameTweaks && !p2.BoostForeground && p2.ActiveProfileApp == "chrome" && p2.ActiveProfilePreset == "Power Saving", "limit=" + p2.ThermalLimit + " profile=" + p2.ActiveProfileApp + "/" + p2.ActiveProfilePreset);
                 Check("profile with game tweaks off restores the registry", RegDword(@"System\GameConfigStore", "GameDVR_Enabled") == regDvrBefore, "");
 
                 eng.SimulateForeground("explorer", 424244);
@@ -493,7 +494,7 @@ namespace Optimizer
                 eng.SimulateForeground("cs2", 424242);
                 Check("profile re-applies after re-enabling", eng.GetState().ActiveProfileApp == "cs2" && eng.GetState().Turbo, "");
                 List<AppProfile> fewer = new List<AppProfile>();
-                fewer.Add(new AppProfile("chrome", "Quiet"));
+                fewer.Add(new AppProfile("chrome", "Power Saving"));
                 eng.SetProfiles(fewer);
                 BoostState p7 = eng.GetState();
                 Check("removing the active rule restores the base immediately", p7.ActiveProfileApp == "" && !p7.Turbo && p7.ThermalLimit == 88 && p7.GameTweaks && p7.Notice == "Profile off \u00B7 back to Safe boost", "notice=" + p7.Notice);
@@ -790,12 +791,12 @@ namespace Optimizer
                 try { hotForm.Dispose(); } catch { }
 
                 Settings hs = new Settings();
-                hs.AutoRules = true; hs.RuleBattery = "Quiet"; hs.RuleAc = ""; hs.RuleSchedule = "18:00-23:00|Gaming;23:00-07:00|Quiet";
+                hs.AutoRules = true; hs.RuleBattery = "Power Saving"; hs.RuleAc = ""; hs.RuleSchedule = "18:00-23:00|Gaming;23:00-07:00|Power Saving";
                 hs.HotkeyEnabled = true; hs.HotkeyKey = 0x91; hs.HotkeyAction = "preset";
                 hs.Save();
                 Settings hs2 = Settings.Load();
                 Check("new settings survive a save and load round trip",
-                    hs2.AutoRules && hs2.RuleBattery == "Quiet" && hs2.RuleAc == "" && hs2.RuleSchedule == hs.RuleSchedule
+                    hs2.AutoRules && hs2.RuleBattery == "Power Saving" && hs2.RuleAc == "" && hs2.RuleSchedule == hs.RuleSchedule
                     && hs2.HotkeyEnabled && hs2.HotkeyKey == 0x91 && hs2.HotkeyAction == "preset",
                     hs2.RuleSchedule + " / " + hs2.HotkeyKey + " / " + hs2.HotkeyAction);
                 File.WriteAllText(Settings.FilePath, "HotkeyAction=nonsense\nHotkeyKey=999\nRuleBattery=\nRuleAc=\nRuleSchedule=\nAutoRules=maybe\nHotkeyEnabled=maybe\n");
@@ -937,6 +938,325 @@ namespace Optimizer
                     AppLocation.NeedsMove("C:\\Users\\rafal\\Downloads\\Optimizer.exe")
                     && !AppLocation.NeedsMove("C:\\Apps\\Optimizer.exe")
                     && !AppLocation.NeedsMove("D:\\Apps\\Optimizer\\Optimizer.exe"), "");
+
+                // ---- 18. 1.8.0: renamed presets, tweak switches, Off profiles, activity log, backup & import, GPU helpers
+                Check("built-in presets carry the 1.8.0 names and descriptions",
+                    builtIns[0].Name == "Balanced" && builtIns[1].Name == "Gaming" && builtIns[2].Name == "Performance" && builtIns[3].Name == "Power Saving"
+                    && builtIns[0].Describe().Length > 20 && builtIns[1].Describe().Length > 20 && builtIns[2].Describe().Length > 20 && builtIns[3].Describe().Length > 20
+                    && builtIns[0].Impact == "Moderate" && builtIns[1].Impact == "High" && builtIns[3].Impact == "Low",
+                    builtIns[0].Name + "/" + builtIns[1].Name + "/" + builtIns[2].Name + "/" + builtIns[3].Name);
+                Check("legacy preset names are mapped",
+                    PresetStore.CanonicalName("Everyday") == "Balanced" && PresetStore.CanonicalName("Creative") == "Performance" && PresetStore.CanonicalName("Quiet") == "Power Saving"
+                    && PresetStore.IsLegacyName("quiet") && !PresetStore.IsLegacyName("Balanced")
+                    && AppProfileStore.Resolve("quiet", null).Name == "Power Saving" && AppProfileStore.Resolve("gaming", null) != null
+                    && PresetStore.ReservedNames().Contains("Balanced") && PresetStore.ReservedNames().Contains("Off") && PresetStore.ReservedNames().Contains("Quiet"),
+                    PresetStore.CanonicalName("Quiet"));
+                Preset offResolved = AppProfileStore.Resolve("Off", null);
+                Check("Off resolves to the pause pseudo preset",
+                    offResolved != null && offResolved.Off && offResolved.Key == "off" && offResolved.Describe().Contains("Paused") == false && offResolved.Summary.Contains("paused")
+                    && AppProfileStore.CleanPresetName("off") == "Off" && AppProfileStore.CleanPresetName("Quiet") == "Power Saving"
+                    && AppProfileStore.IsOff("OFF") && !AppProfileStore.IsOff("Gaming"),
+                    offResolved == null ? "null" : offResolved.Key);
+
+                Settings ns = new Settings();
+                Check("1.8.0 settings defaults",
+                    ns.Theme == "dark" && ns.Animations && ns.MinimizeToTray && ns.Notifications && !ns.StartMinimized
+                    && ns.TelemetryIntervalMs == 1000 && ns.TweakPowerPlan && ns.TweakTimer && ns.ProfilesEnabled
+                    && ns.RuleBattery == "Balanced" && ns.RuleAc == "Gaming" && ns.RuleSchedule.Contains("Power Saving"),
+                    ns.Theme + "/" + ns.TelemetryIntervalMs);
+                ns.Enabled = true; ns.Mode = "turbo"; ns.Theme = "light"; ns.Animations = false; ns.MinimizeToTray = false;
+                ns.Notifications = false; ns.StartMinimized = true; ns.TelemetryIntervalMs = 2500;
+                ns.TweakPowerPlan = false; ns.TweakTimer = false; ns.ProfilesEnabled = false;
+                ns.Save();
+                Settings ns2 = Settings.Load();
+                Check("1.8.0 preferences survive a save and load round trip",
+                    ns2.Theme == "light" && !ns2.Animations && !ns2.MinimizeToTray && !ns2.Notifications && ns2.StartMinimized
+                    && ns2.TelemetryIntervalMs == 2500 && !ns2.TweakPowerPlan && !ns2.TweakTimer && !ns2.ProfilesEnabled && ns2.Mode == "turbo",
+                    ns2.Theme + "/" + ns2.TelemetryIntervalMs + "/" + ns2.TweakPowerPlan + ns2.TweakTimer);
+                File.WriteAllText(Settings.FilePath,
+                    "Theme=neon\nAnimations=maybe\nTelemetryIntervalMs=10\nTelemetryIntervalMs=10\nRuleBattery=Everyday\nRuleAc=Creative\nRuleSchedule=18:00-23:00|Gaming;23:00-07:00|Quiet\nTweakTimer=maybe\n");
+                Settings ns3 = Settings.Load();
+                Check("1.8.0 junk settings are sanitised and old preset names migrated on load",
+                    ns3.Theme == "dark" && ns3.Animations && Settings.ClampInterval(ns3.TelemetryIntervalMs) == 500 && ns3.TelemetryIntervalMs == 500
+                    && ns3.RuleBattery == "Balanced" && ns3.RuleAc == "Performance" && ns3.RuleSchedule == "18:00-23:00|Gaming;23:00-07:00|Power Saving"
+                    && ns3.TweakTimer,
+                    ns3.Theme + "/" + ns3.TelemetryIntervalMs + "/" + ns3.RuleBattery + "/" + ns3.RuleSchedule);
+                Check("telemetry interval is clamped to a sane range", Settings.ClampInterval(1) == 500 && Settings.ClampInterval(5000) == 5000 && Settings.ClampInterval(999999) == 5000 && Settings.CleanTheme("LIGHT") == "light" && Settings.CleanTheme(null) == "dark", "");
+
+                // per-tweak switches
+                eng.SetProfiles(new List<AppProfile>());
+                eng.ApplyPreset(builtIns[0]);
+                eng.SetMode("turbo");
+                Check("timer tweak on requests the 1 ms timer in Turbo", eng.GetState().TimerOn && eng.GetState().TweakTimer && eng.GetState().TweakPowerPlan, "timer=" + eng.GetState().TimerOn);
+                eng.SetTweakTimer(false);
+                Check("turning the timer tweak off releases the timer", !eng.GetState().TimerOn && !eng.GetState().TweakTimer && eng.GetState().Turbo, "timer=" + eng.GetState().TimerOn);
+                eng.SetMode("safe");
+                eng.SetMode("turbo");
+                Check("timer stays off while the timer tweak is off", !eng.GetState().TimerOn, "");
+                eng.SetTweakTimer(true);
+                Check("turning the timer tweak on re-requests it in Turbo", eng.GetState().TimerOn, "");
+                eng.SetTweakPowerPlan(false);
+                string planAfterOff = BoostEngine.GetActiveScheme();
+                Check("turning the power-plan tweak off returns Windows' own plan",
+                    !eng.GetState().TweakPowerPlan && !eng.GetState().ThermalThrottled && planAfterOff == s.OrigPowerPlan,
+                    planAfterOff + " vs " + s.OrigPowerPlan);
+                eng.SetTweakPowerPlan(true);
+                Check("turning the power-plan tweak back on applies the boost plan again",
+                    eng.GetState().TweakPowerPlan && BoostEngine.GetActiveScheme() != "" && BoostEngine.GetActiveScheme() != s.OrigPowerPlan,
+                    BoostEngine.GetActiveScheme());
+                eng.SetMode("safe");
+
+                // "Off" app profile pauses optimization while its app is in front
+                List<AppProfile> offRules = new List<AppProfile>();
+                offRules.Add(new AppProfile("notepad", "Off"));
+                offRules.Add(new AppProfile("cs2", "Gaming"));
+                eng.SetProfiles(offRules);
+                eng.ApplyPreset(builtIns[0]); // Balanced base
+                eng.UpdateThermal(70.0, true, 20.0);
+                eng.SimulateForeground("notepad.exe", 424300);
+                BoostState off1 = eng.GetState();
+                Check("Off profile pauses optimization for its app",
+                    !off1.Enabled && !off1.TimerOn && !off1.ThermalThrottled && off1.ActiveProfileApp == "notepad" && off1.ActiveProfilePreset == "Off"
+                    && BoostEngine.GetActiveScheme() == s.OrigPowerPlan && off1.Notice.Contains("paused"),
+                    "enabled=" + off1.Enabled + " profile=" + off1.ActiveProfileApp + "/" + off1.ActiveProfilePreset + " notice=" + off1.Notice);
+                eng.SimulateForeground("notepad", 424300);
+                Check("Off profile does not flap on the next tick", !eng.GetState().Enabled && eng.GetState().ActiveProfileApp == "notepad", "");
+                eng.SimulateForeground("cs2.exe", 424301);
+                BoostState off2 = eng.GetState();
+                Check("another app's profile takes over from a paused Off profile", off2.Enabled && off2.Turbo && off2.ActiveProfileApp == "cs2" && off2.ActiveProfilePreset == "Gaming", "enabled=" + off2.Enabled + " turbo=" + off2.Turbo);
+                eng.SimulateForeground("notepad", 424300);
+                Check("Off profile pauses again after a normal profile", !eng.GetState().Enabled && eng.GetState().ActiveProfilePreset == "Off", "");
+                eng.SimulateForeground("explorer", 424244);
+                BoostState off3 = eng.GetState();
+                Check("leaving the Off app resumes the saved base options",
+                    off3.Enabled && !off3.Turbo && off3.ThermalLimit == 88 && off3.GameTweaks && off3.BoostForeground && off3.ActiveProfileApp == "" && off3.Notice == "Profile off \u00B7 back to Safe boost",
+                    "enabled=" + off3.Enabled + " notice=" + off3.Notice);
+                eng.SimulateForeground("notepad", 424300);
+                eng.SetProfilesEnabled(false);
+                BoostState off4 = eng.GetState();
+                Check("turning automatic profiles off releases an Off pause at once", off4.Enabled && off4.ActiveProfileApp == "" && !s.ProfilesEnabled, "enabled=" + off4.Enabled);
+                eng.SetProfilesEnabled(true);
+                eng.SimulateForeground("cs2", 424301);
+                List<AppProfile> noOff = new List<AppProfile>();
+                noOff.Add(new AppProfile("notepad", "Off"));
+                eng.SimulateForeground("notepad", 424300);
+                eng.SetProfiles(noOff); // remove cs2 rule (not active), notepad stays paused
+                Check("editing rules keeps an Off pause intact for the app still in front", !eng.GetState().Enabled && eng.GetState().ActiveProfilePreset == "Off", "enabled=" + eng.GetState().Enabled);
+                eng.SetProfiles(new List<AppProfile>());
+                BoostState off5 = eng.GetState();
+                Check("removing the Off rule resumes the saved base at once",
+                    off5.Enabled && !off5.Turbo && off5.ThermalLimit == 88 && off5.ActiveProfileApp == "" && off5.GameTweaks && off5.BoostForeground,
+                    "enabled=" + off5.Enabled + " notice=" + off5.Notice);
+                eng.SimulateForeground("explorer", 424244);
+
+                // activity log
+                Check("activity log lives in the isolated data folder", ActivityLog.FilePath.StartsWith(tmpDir, StringComparison.OrdinalIgnoreCase), ActivityLog.FilePath);
+                ActivityLog.Clear();
+                Check("activity log clears", ActivityLog.Count == 0 && ActivityLog.Entries().Count == 0, ActivityLog.Count.ToString());
+                long v0 = ActivityLog.Version;
+                ActivityLog.Record("First action", ActivityLog.StatusOk, "all good");
+                ActivityLog.Record("Second action", "failed", "line1\r\nline2|pipe");
+                List<ActivityEntry> act = ActivityLog.Entries();
+                Check("activity log keeps newest first and cleans fields",
+                    ActivityLog.Count == 2 && act[0].Operation == "Second action" && act[0].Status == ActivityLog.StatusFailed && act[0].Detail == "line1 line2 pipe"
+                    && act[1].Operation == "First action" && act[1].Status == ActivityLog.StatusOk && ActivityLog.Version > v0,
+                    act.Count == 2 ? act[0].Status + "|" + act[0].Detail : act.Count.ToString());
+                Check("activity log formats and exports plain text",
+                    ActivityLog.FormatPlain(act[1]).Contains("[OK]") && ActivityLog.FormatPlain(act[1]).Contains("First action")
+                    && ActivityLog.ExportText().Contains("First action") && ActivityLog.ExportText().Contains("Thermal guard events"),
+                    ActivityLog.FormatPlain(act[1]));
+                ActivityLog.Reload();
+                Check("activity log survives a reload from disk", ActivityLog.Count == 2 && ActivityLog.Entries()[1].Operation == "First action", ActivityLog.Count.ToString());
+                for (int i = 0; i < ActivityLog.MaxEntries + 25; i++) ActivityLog.Record("Bulk " + i, ActivityLog.StatusInfo, "");
+                Check("activity log is capped and drops the oldest lines",
+                    ActivityLog.Count == ActivityLog.MaxEntries && ActivityLog.Entries()[0].Operation == "Bulk " + (ActivityLog.MaxEntries + 24)
+                    && ActivityLog.Entries()[ActivityLog.MaxEntries - 1].Operation == "Bulk 25",
+                    ActivityLog.Count + " oldest=" + ActivityLog.Entries()[ActivityLog.MaxEntries - 1].Operation);
+                ActivityLog.Clear();
+                Check("clearing the activity log empties the file", ActivityLog.Count == 0 && (!File.Exists(ActivityLog.FilePath) || new FileInfo(ActivityLog.FilePath).Length == 0), "");
+
+                // MiniJson
+                object jv;
+                string je;
+                bool jok = MiniJson.TryParse("{\"a\":\"line\\n\\\"q\\\"\\\\\",\"b\":[1,2.5,true,null],\"c\":{\"n\":-3}}", out jv, out je);
+                Dictionary<string, object> jm = jv as Dictionary<string, object>;
+                Check("MiniJson parses objects, arrays, escapes and numbers",
+                    jok && jm != null && (string)jm["a"] == "line\n\"q\"\\" && ((List<object>)jm["b"]).Count == 4
+                    && (bool)((List<object>)jm["b"])[2] && MiniJson.FormatNumber((double)((List<object>)jm["b"])[1]) == "2.5"
+                    && MiniJson.FormatNumber((double)((Dictionary<string, object>)jm["c"])["n"]) == "-3",
+                    je);
+                Check("MiniJson rejects broken input",
+                    !MiniJson.TryParse("[1,2", out jv, out je) && !MiniJson.TryParse("{\"a\":1} junk", out jv, out je)
+                    && !MiniJson.TryParse("{a:1}", out jv, out je) && !MiniJson.TryParse("", out jv, out je) && !MiniJson.TryParse(null, out jv, out je)
+                    && !MiniJson.TryParse("{\"a\":\"unterminated}", out jv, out je),
+                    je);
+                Check("MiniJson quotes strings safely",
+                    MiniJson.Quote("a\"b\\c\n\u0001") == "\"a\\\"b\\\\c\\n\\u0001\"" && MiniJson.FormatBool(true) == "true" && MiniJson.FormatNumber(4.0) == "4",
+                    MiniJson.Quote("a\"b\\c\n\u0001"));
+
+                // backup & import
+                Settings bs = new Settings();
+                bs.Enabled = true; bs.Mode = "turbo"; bs.Theme = "light"; bs.Animations = false; bs.TelemetryIntervalMs = 2000;
+                bs.TweakPowerPlan = false; bs.TweakTimer = false; bs.RamSaverAuto = true; bs.RamSaverThreshold = 82;
+                bs.AutoRules = true; bs.RuleBattery = "Power Saving"; bs.RuleAc = "Gaming"; bs.RuleSchedule = "18:00-23:00|Gaming";
+                bs.HotkeyEnabled = true; bs.HotkeyKey = 0x91; bs.HotkeyAction = "preset"; bs.ThermalLimit = 85; bs.Notifications = false;
+                // machine snapshot values: must never travel
+                bs.SnapshotValid = true; bs.OrigPowerPlan = BoostEngine.GUID_HIGH; bs.RegAllowAutoGameMode = 1; bs.RegGameDvrEnabled = 0;
+                bs.ThrottledScheme = BoostEngine.GUID_BALANCED; bs.ThrottleOrigAc = 100; bs.UltimateScheme = "11111111-2222-3333-4444-555555555555";
+                bs.FirstRun = false; bs.SkipUpdateVersion = "9.9.9"; bs.SnoozeUntilTicks = 12345; bs.CrashCapScheme = BoostEngine.GUID_BALANCED;
+                List<Preset> bCustoms = new List<Preset>();
+                Preset bc = new Preset("Backup custom", false, "turbo", true, 92, false, true);
+                bCustoms.Add(bc);
+                List<AppProfile> bProfiles = new List<AppProfile>();
+                bProfiles.Add(new AppProfile("notepad.exe", "Off"));
+                bProfiles.Add(new AppProfile("cs2", "Gaming"));
+                bProfiles.Add(new AppProfile("chrome", "Backup custom"));
+                string bJson = BackupService.ExportJson(bs, bCustoms, bProfiles);
+                Check("JSON backup leaves out machine snapshot and transient values",
+                    !bJson.Contains("SnapshotValid") && !bJson.Contains("OrigPowerPlan") && !bJson.Contains("ThrottledScheme") && !bJson.Contains("ThrottleOrig")
+                    && !bJson.Contains("UltimateScheme") && !bJson.Contains("CrashCap") && !bJson.Contains("RegAllowAutoGameMode") && !bJson.Contains("RegGameDvr")
+                    && !bJson.Contains("FirstRun") && !bJson.Contains("SkipUpdateVersion") && !bJson.Contains("Snooze") && bJson.Contains("Backup custom"),
+                    bJson.Length.ToString());
+                BackupData bIn; string bErr;
+                bool bOk = BackupService.Import(bJson, out bIn, out bErr);
+                Check("JSON backup imports preferences, presets and profiles",
+                    bOk && bErr == "" && bIn != null && bIn.Settings.Enabled && bIn.Settings.Mode == "turbo" && bIn.Settings.Theme == "light" && !bIn.Settings.Animations
+                    && bIn.Settings.TelemetryIntervalMs == 2000 && !bIn.Settings.TweakPowerPlan && !bIn.Settings.TweakTimer && bIn.Settings.ThermalLimit == 85
+                    && bIn.Settings.RamSaverAuto && bIn.Settings.RamSaverThreshold == 82 && bIn.Settings.AutoRules && bIn.Settings.RuleBattery == "Power Saving"
+                    && bIn.Settings.HotkeyEnabled && bIn.Settings.HotkeyKey == 0x91 && bIn.Settings.HotkeyAction == "preset" && !bIn.Settings.Notifications
+                    && bIn.Presets.Count == 1 && bIn.Presets[0].Name == "Backup custom" && bIn.Presets[0].Mode == "turbo" && bIn.Presets[0].ThermalLimit == 92 && !bIn.Presets[0].GameTweaks
+                    && bIn.Profiles.Count == 3 && bIn.Profiles[0].Process == "notepad" && bIn.Profiles[0].Preset == "Off" && bIn.Profiles[2].Preset == "Backup custom",
+                    bErr + " presets=" + (bIn == null ? -1 : bIn.Presets.Count) + " profiles=" + (bIn == null ? -1 : bIn.Profiles.Count));
+                Check("imported backup never carries snapshot state",
+                    bOk && !bIn.Settings.SnapshotValid && bIn.Settings.OrigPowerPlan == "" && bIn.Settings.ThrottledScheme == "" && bIn.Settings.FirstRun == true
+                    && bIn.Settings.SkipUpdateVersion == "" && bIn.Settings.SnoozeUntilTicks == 0 && bIn.Settings.RegAllowAutoGameMode == -1 && bIn.Settings.UltimateScheme == "",
+                    bOk ? bIn.Settings.OrigPowerPlan + "/" + bIn.Settings.ThrottledScheme : bErr);
+
+                string bIni = BackupService.ExportIni(bs, bCustoms, bProfiles);
+                BackupData iIn; string iErr;
+                bool iOk = BackupService.Import(bIni, out iIn, out iErr);
+                Check("INI backup round-trips the same data",
+                    iOk && bIni.Contains("[settings]") && bIni.Contains("[preset]") && bIni.Contains("[profile]")
+                    && iIn.Settings.Theme == "light" && iIn.Settings.Mode == "turbo" && iIn.Settings.ThermalLimit == 85 && !iIn.Settings.TweakTimer && iIn.Settings.TelemetryIntervalMs == 2000
+                    && iIn.Settings.RuleSchedule == "18:00-23:00|Gaming" && iIn.Settings.HotkeyKey == 0x91 && iIn.Settings.RamSaverThreshold == 82
+                    && iIn.Presets.Count == 1 && iIn.Presets[0].Name == "Backup custom" && iIn.Presets[0].ThermalLimit == 92 && iIn.Presets[0].BoostForeground
+                    && iIn.Profiles.Count == 3 && iIn.Profiles[0].Preset == "Off" && iIn.Profiles[1].Process == "cs2" && iIn.Profiles[2].Preset == "Backup custom",
+                    iErr + " presets=" + (iIn == null ? -1 : iIn.Presets.Count) + " profiles=" + (iIn == null ? -1 : iIn.Profiles.Count));
+                Check("JSON and INI backups agree", BackupService.ExportJson(iIn).Length > 50 && BackupService.ExportIni(bIn).Length > 50, "");
+
+                BackupData badIn; string badErr;
+                Check("broken or foreign backups are rejected with a message",
+                    !BackupService.Import("", out badIn, out badErr) && badErr.Length > 0
+                    && !BackupService.Import("   \n\t", out badIn, out badErr)
+                    && !BackupService.Import("hello world", out badIn, out badErr)
+                    && !BackupService.Import("{\"app\":\"OtherApp\",\"settings\":{}}", out badIn, out badErr) && badErr.Contains("another program")
+                    && !BackupService.Import("{\"app\":\"Optimizer\",\"format\":99,\"settings\":{}}", out badIn, out badErr) && badErr.Contains("newer")
+                    && !BackupService.Import("{\"app\":\"Optimizer\",\"format\":1}", out badIn, out badErr)
+                    && !BackupService.Import("{ not json", out badIn, out badErr)
+                    && !BackupService.Import("# just a comment\n; another\n[unknown]\nfoo=bar\n", out badIn, out badErr),
+                    badErr);
+                BackupData aliasIn; string aliasErr;
+                bool aliasOk = BackupService.Import("{\"app\":\"Optimizer\",\"format\":1,\"settings\":{\"RuleBattery\":\"Everyday\",\"RuleAc\":\"Creative\",\"RuleSchedule\":\"23:00-07:00|Quiet\",\"Theme\":\"bogus\",\"TelemetryIntervalMs\":99999},"
+                    + "\"presets\":[{\"Name\":\"Quiet\",\"Mode\":\"turbo\"},{\"Name\":\"Off\"},{\"Name\":\"Mine\",\"Mode\":\"turbo\",\"ThermalGuard\":false,\"ThermalLimit\":500,\"GameTweaks\":false,\"BoostForeground\":false}],"
+                    + "\"profiles\":[{\"Process\":\"C:\\\\Games\\\\CS2.EXE\",\"Preset\":\"quiet\"},{\"Process\":\"cs2\",\"Preset\":\"Gaming\"},{\"Process\":\"!!!\",\"Preset\":\"nope\"}]}",
+                    out aliasIn, out aliasErr);
+                Check("imports migrate old names, clamp values and drop duplicates and junk",
+                    aliasOk && aliasIn.Settings.RuleBattery == "Balanced" && aliasIn.Settings.RuleAc == "Performance" && aliasIn.Settings.RuleSchedule == "23:00-07:00|Power Saving"
+                    && aliasIn.Settings.Theme == "dark" && aliasIn.Settings.TelemetryIntervalMs == 5000
+                    && aliasIn.Presets.Count == 1 && aliasIn.Presets[0].Name == "Mine" && aliasIn.Presets[0].ThermalLimit == 95 && !aliasIn.Presets[0].ThermalGuard && !aliasIn.Presets[0].GameTweaks
+                    && aliasIn.Profiles.Count == 1 && aliasIn.Profiles[0].Process == "CS2" && aliasIn.Profiles[0].Preset == "Power Saving",
+                    aliasErr + " presets=" + (aliasIn == null ? -1 : aliasIn.Presets.Count) + " profiles=" + (aliasIn == null ? -1 : aliasIn.Profiles.Count));
+                string junkPresets = "{\"app\":\"Optimizer\",\"settings\":{\"Theme\":\"light\"},\"presets\":[";
+                for (int i = 0; i < 20; i++) junkPresets += (i > 0 ? "," : "") + "{\"Name\":\"Custom " + i + "\",\"Mode\":\"safe\",\"ThermalLimit\":88}";
+                junkPresets += "]}";
+                BackupData capIn; string capErr;
+                bool capOk = BackupService.Import(junkPresets, out capIn, out capErr);
+                Check("imported custom presets are capped at the store limit", capOk && capIn.Presets.Count == PresetStore.MaxCustom, capOk ? capIn.Presets.Count.ToString() : capErr);
+
+                // importing into the live settings and re-applying
+                eng.SetProfiles(new List<AppProfile>());
+                eng.ApplyPreset(builtIns[0]);
+                BackupService.CopyPreferences(bIn.Settings, s);
+                s.Sanitize();
+                eng.RefreshAfterSettingsChange();
+                BoostState rf = eng.GetState();
+                Check("refresh after import re-applies imported preferences",
+                    rf.Enabled && rf.Turbo && rf.ThermalLimit == 85 && !rf.TweakTimer && !rf.TweakPowerPlan && rf.TimerOn == false && rf.ThermalGuard,
+                    "enabled=" + rf.Enabled + " turbo=" + rf.Turbo + " limit=" + rf.ThermalLimit + " timer=" + rf.TimerOn);
+                Settings offPrefs = new Settings();
+                offPrefs.Enabled = false;
+                BackupService.CopyPreferences(offPrefs, s); // back to defaults, boosting off, for the cleanup steps
+                eng.RefreshAfterSettingsChange();
+                Check("refresh after import can also turn everything back off",
+                    !eng.GetState().Enabled && !eng.GetState().TimerOn && !eng.GetState().ThermalThrottled, "enabled=" + eng.GetState().Enabled);
+
+                // GPU helper parsing and ring buffer
+                Check("GPU engine instances are recognised by engine type and grouped across processes",
+                    GpuReader.Is3DEngine("pid_1234_luid_0x00000000_0x0000ABCD_phys_0_eng_0_engtype_3D")
+                    && GpuReader.Is3DEngine("PID_9_LUID_0x1_0x2_PHYS_0_ENG_1_ENGTYPE_3D")
+                    && !GpuReader.Is3DEngine("pid_1234_luid_0x00000000_0x0000ABCD_phys_0_eng_0_engtype_Copy")
+                    && !GpuReader.Is3DEngine("") && !GpuReader.Is3DEngine(null),
+                    GpuReader.EngineKey("pid_1234_luid_0x00000000_0x0000ABCD_phys_0_eng_0_engtype_3D"));
+                Check("GPU engine key ignores the process id",
+                    GpuReader.EngineKey("pid_1_luid_0x0_0xABCD_phys_0_eng_0_engtype_3D") == GpuReader.EngineKey("pid_2_luid_0x0_0xABCD_phys_0_eng_0_engtype_3D")
+                    && GpuReader.EngineKey("pid_1_luid_0x0_0xABCD_phys_0_eng_0_engtype_3D") != GpuReader.EngineKey("pid_1_luid_0x0_0xABCD_phys_0_eng_1_engtype_3D"),
+                    GpuReader.EngineKey("pid_1_luid_0x0_0xABCD_phys_0_eng_0_engtype_3D"));
+                List<KeyValuePair<string, double>> gs = new List<KeyValuePair<string, double>>();
+                gs.Add(new KeyValuePair<string, double>("pid_1_luid_0x0_0xA_phys_0_eng_0_engtype_3D", 20));
+                gs.Add(new KeyValuePair<string, double>("pid_2_luid_0x0_0xA_phys_0_eng_0_engtype_3D", 15));
+                gs.Add(new KeyValuePair<string, double>("pid_3_luid_0x0_0xB_phys_0_eng_0_engtype_3D", 30));
+                gs.Add(new KeyValuePair<string, double>("pid_4_luid_0x0_0xB_phys_0_eng_0_engtype_Copy", 90));
+                gs.Add(new KeyValuePair<string, double>("pid_5_luid_0x0_0xA_phys_0_eng_0_engtype_3D", double.NaN));
+                double agg = GpuReader.AggregateUtil(gs);
+                List<KeyValuePair<string, double>> gs2 = new List<KeyValuePair<string, double>>();
+                gs2.Add(new KeyValuePair<string, double>("pid_1_luid_0x0_0xC_phys_0_eng_0_engtype_3D", 70));
+                gs2.Add(new KeyValuePair<string, double>("pid_2_luid_0x0_0xC_phys_0_eng_0_engtype_3D", 50));
+                List<KeyValuePair<string, double>> gs3 = new List<KeyValuePair<string, double>>();
+                gs3.Add(new KeyValuePair<string, double>("pid_1_luid_0x0_0xD_phys_0_eng_0_engtype_Copy", 40));
+                Check("GPU utilisation sums engines, picks the busiest and clamps to 100",
+                    Math.Abs(agg - 35) < 0.001 && Math.Abs(GpuReader.AggregateUtil(gs2) - 100) < 0.001
+                    && double.IsNaN(GpuReader.AggregateUtil(gs3)) && double.IsNaN(GpuReader.AggregateUtil(null)) && double.IsNaN(GpuReader.AggregateUtil(new List<KeyValuePair<string, double>>())),
+                    agg.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
+                double nu, nt;
+                Check("nvidia-smi output is parsed and N/A stays unknown",
+                    GpuReader.ParseNvidiaSmi(" 23, 56", out nu, out nt) && Math.Abs(nu - 23) < 0.001 && Math.Abs(nt - 56) < 0.001
+                    && GpuReader.ParseNvidiaSmi("[N/A], 41", out nu, out nt) && double.IsNaN(nu) && Math.Abs(nt - 41) < 0.001
+                    && GpuReader.ParseNvidiaSmi("12, [N/A]", out nu, out nt) && Math.Abs(nu - 12) < 0.001 && double.IsNaN(nt)
+                    && !GpuReader.ParseNvidiaSmi("[N/A], [N/A]", out nu, out nt) && !GpuReader.ParseNvidiaSmi("", out nu, out nt)
+                    && !GpuReader.ParseNvidiaSmi(null, out nu, out nt) && !GpuReader.ParseNvidiaSmi("garbage", out nu, out nt)
+                    && !GpuReader.ParseNvidiaSmi("150, 250", out nu, out nt),
+                    nu + "/" + nt);
+                MetricRing ring = new MetricRing();
+                double[] rd = new double[TelemetryHistory.WindowSeconds];
+                ring.Snapshot(rd);
+                bool allNaN = true;
+                for (int i = 0; i < rd.Length; i++) if (!double.IsNaN(rd[i])) allNaN = false;
+                Check("metric ring starts with gaps only", allNaN && ring.Capacity == TelemetryHistory.WindowSeconds, ring.Capacity.ToString());
+                for (int i = 1; i <= 70; i++) ring.Push(i == 69 ? double.NaN : i);
+                ring.Snapshot(rd);
+                double[] small = new double[5];
+                int sn = ring.Snapshot(small);
+                Check("metric ring keeps the newest window oldest-first with NaN gaps",
+                    rd[0] == 11 && rd[57] == 68 && double.IsNaN(rd[58]) && rd[59] == 70 && rd[8] == 19
+                    && sn == 5 && small[0] == 11 && ring.Snapshot(null) == 0,
+                    "first=" + rd[0] + " last=" + rd[59] + " gap=" + rd[57]);
+
+                GpuReader gpu = new GpuReader();
+                gpu.Sample();
+                double gu = gpu.UtilPercent, gt = gpu.TempC;
+                Check("GPU sampling is safe when sensors are missing (never throws, never invents values)",
+                    (double.IsNaN(gu) || (gu >= 0 && gu <= 100)) && (double.IsNaN(gt) || (gt >= 0 && gt <= 130)) && gpu.UtilSource != null && gpu.TempSource != null,
+                    gu + "/" + gt + " via '" + gpu.UtilSource + "'/'" + gpu.TempSource + "'");
+                List<RunningApp> running = DetectedApps.Running();
+                bool listSelf = false;
+                if (running != null)
+                    for (int i = 0; i < running.Count; i++)
+                        if (string.Equals(running[i].Process, "Optimizer", StringComparison.OrdinalIgnoreCase)) listSelf = true;
+                Check("running-app detection returns a list and never lists Optimizer itself", running != null && !listSelf, running == null ? "null" : running.Count.ToString());
+
+                s.Enabled = false; s.Mode = "safe"; s.TweakPowerPlan = true; s.TweakTimer = true; s.ProfilesEnabled = true;
+                s.Theme = "dark"; s.Animations = true; s.MinimizeToTray = true; s.Notifications = true; s.StartMinimized = false; s.TelemetryIntervalMs = 1000;
+                s.Save();
 
                 // leave nothing behind
                 eng.SetCrashGuard(true);

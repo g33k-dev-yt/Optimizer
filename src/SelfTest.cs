@@ -896,6 +896,48 @@ namespace Optimizer
                     !ramJunk.RamSaverAuto && ramJunk.RamSaverThreshold == RamSaver.MinThreshold, ramJunk.RamSaverThreshold.ToString());
                 ramJunk.Save();
 
+                // ---- 17. Apps folder relocation (1.7.1)
+                Check("an exe inside <drive>:\\Apps counts as already installed",
+                    AppLocation.IsInAppsFolder("C:\\Apps\\Optimizer.exe")
+                    && AppLocation.IsInAppsFolder("d:\\apps\\Optimizer.exe")
+                    && AppLocation.IsInAppsFolder("D:\\Apps\\Optimizer\\Optimizer.exe")
+                    && AppLocation.IsInAppsFolder("C:\\APPS\\nested\\Optimizer.exe"), "");
+                Check("exes anywhere else are not in the Apps folder",
+                    !AppLocation.IsInAppsFolder("C:\\Users\\rafal\\Downloads\\Optimizer.exe")
+                    && !AppLocation.IsInAppsFolder("C:\\Program Files\\Optimizer\\Optimizer.exe")
+                    && !AppLocation.IsInAppsFolder("C:\\Tools\\Apps\\Optimizer.exe")
+                    && !AppLocation.IsInAppsFolder("C:\\AppsOld\\Optimizer.exe")
+                    && !AppLocation.IsInAppsFolder("C:\\Apps")
+                    && !AppLocation.IsInAppsFolder(""), "");
+                Check("relocation copies directly into the Apps folder",
+                    AppLocation.TargetExePath("C:\\Apps") == "C:\\Apps\\Optimizer.exe"
+                    && AppLocation.TargetExePath("D:\\Apps\\") == "D:\\Apps\\Optimizer.exe", AppLocation.TargetExePath("C:\\Apps"));
+                string[] otherApps = new string[] { "D:\\Apps", "E:\\Apps" };
+                Check("an existing Apps folder is preferred; otherwise the system drive's Apps folder is created",
+                    AppLocation.PickAppsRoot("C:\\Users\\rafal\\Downloads\\Optimizer.exe", "C:\\", otherApps) == "D:\\Apps"
+                    && AppLocation.PickAppsRoot("E:\\Downloads\\Optimizer.exe", "C:\\", otherApps) == "E:\\Apps"
+                    && AppLocation.PickAppsRoot("C:\\Users\\rafal\\Downloads\\Optimizer.exe", "C:\\", new string[] { "D:\\Apps", "C:\\Apps" }) == "C:\\Apps"
+                    && AppLocation.PickAppsRoot("C:\\Users\\rafal\\Downloads\\Optimizer.exe", "C:\\", new string[0]) == "C:\\Apps"
+                    && AppLocation.PickAppsRoot("C:\\Users\\rafal\\Downloads\\Optimizer.exe", "C:\\", null) == "C:\\Apps",
+                    AppLocation.PickAppsRoot("C:\\Users\\rafal\\Downloads\\Optimizer.exe", "C:\\", otherApps));
+                Check("relaunch arguments keep the original flags and carry the old path for cleanup",
+                    AppLocation.BuildRelaunchArgs(new string[] { "--autostart", "--moved-from", "C:\\stale\\Optimizer.exe", "--moved-pid", "7", "--minimized" },
+                        "C:\\Users\\rafal\\Downloads\\Optimizer.exe", 1234)
+                    == "--autostart --minimized --moved-from \"C:\\Users\\rafal\\Downloads\\Optimizer.exe\" --moved-pid 1234", "");
+                Check("relaunch arguments quote paths with spaces",
+                    AppLocation.BuildRelaunchArgs(new string[] { "--selftest", "C:\\a b\\log.txt" }, "C:\\x\\y.exe", 5)
+                    == "--selftest \"C:\\a b\\log.txt\" --moved-from \"C:\\x\\y.exe\" --moved-pid 5", "");
+                Check("a development copy next to build.ps1 is recognised and never deleted",
+                    AppLocation.IsBuildCheckout(Process.GetCurrentProcess().MainModule.FileName) == File.Exists(Path.Combine(Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName), "build.ps1"))
+                    && !AppLocation.IsBuildCheckout("C:\\Users\\rafal\\Downloads\\Optimizer.exe"), "");
+                Check("a newer copy in Apps is not replaced by an older running download",
+                    AppLocation.ShouldCopyToTarget("C:\\missing-source.exe", "C:\\missing-target.exe")
+                    && !AppLocation.ShouldCopyToTarget(Process.GetCurrentProcess().MainModule.FileName, Process.GetCurrentProcess().MainModule.FileName), "");
+                Check("not-in-Apps check drives the move",
+                    AppLocation.NeedsMove("C:\\Users\\rafal\\Downloads\\Optimizer.exe")
+                    && !AppLocation.NeedsMove("C:\\Apps\\Optimizer.exe")
+                    && !AppLocation.NeedsMove("D:\\Apps\\Optimizer\\Optimizer.exe"), "");
+
                 // leave nothing behind
                 eng.SetCrashGuard(true);
                 eng.SetProfiles(new List<AppProfile>());

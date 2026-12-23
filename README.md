@@ -1,10 +1,14 @@
 # Optimizer
 
 A tiny, good-looking Windows 11 performance booster for **games and creative apps**.
-One ~450 KB `Optimizer.exe` — no installer, no runtime to download, no telemetry, no accounts.
+One ~455 KB `Optimizer.exe` — no installer, no runtime to download, no telemetry, no accounts.
 The only network traffic is the automatic update check against GitHub Releases (see [Auto-update](#auto-update)).
 The interface is a flat, native-looking Windows utility with a left sidebar: **Dashboard**, **Presets**,
 **App profiles**, **Logs** and **Settings**.
+
+If the exe is launched from anywhere else (for example `Downloads`), it moves itself into the `Apps`
+folder at the root of a local disk — `C:\Apps\Optimizer.exe` (or an existing `D:\Apps`, etc.) — and
+runs from there from then on; see [Where Optimizer lives](#where-optimizer-lives-apps-folder).
 
 ![Optimizer dashboard](docs/screenshot-safe.png)
 
@@ -200,22 +204,22 @@ only reacts to sustained, extreme readings.
 ## Auto-update
 
 Optimizer keeps itself current. A few seconds after launch (and then every 6 hours) it asks GitHub
-Releases for the latest version, compares it with the version built into the exe (`v1.7.0` at the
+Releases for the latest version, compares it with the version built into the exe (`v1.7.1` at the
 bottom of the sidebar), and if a newer one exists it downloads `Optimizer.exe` into
 `%APPDATA%\Optimizer\update\` in the background.
 
-- The header pill shows progress: **Downloading v1.7.0 · 42%** → **Update v1.7.0 ready** with a
+- The header pill shows progress: **Downloading v1.7.2 · 42%** → **Update v1.7.2 ready** with a
   **What's new** link and a **Restart & update** button. Clicking the button restarts Optimizer on the
   new version right away.
 - You can ignore it: a downloaded update is installed **silently when you exit** (via ✕ or the tray
   menu) and the new version is used the next time Optimizer starts. A tray notification appears once
-  when an update becomes ready, and the tray tooltip shows `· update 1.7.0 ready`.
+  when an update becomes ready, and the tray tooltip shows `· update 1.7.2 ready`.
 - **What's new panel**: click the update pill (or the **What's new** link on it) to open a small panel under the pill with the release notes from the GitHub release and three choices: **Restart & update**, **Remind me later** and **Skip this version**. **Remind me later** hides the pill and the tray tip for 24 hours; the downloaded update stays on disk but is *not* installed when you exit. **Skip this version** deletes the staged download and stops automatic checks from offering that release again (a newer release is offered as usual). Checking by hand (clicking the version label or tray · Check for updates) clears a skip and ends a snooze, so the release is offered again. Both choices are saved in `settings.ini` (`SkipUpdateVersion`, `SnoozeUntilTicks`).
 - **Update history**: right-click the version label, use the tray menu · **Update history**, or the **Update history** link in the What's new panel. The dialog lists every version Optimizer installed over the exe, with the date and the version it replaced (`%APPDATA%\Optimizer\update-history.ini`, newest first, last 20 installs). The notes and release page are kept in `update\pending.ini`, so the What's new panel still has them after a restart before the update is installed.
 - Every download is verified before it is accepted: SHA-256 checksum against the release's
   `Optimizer.exe.sha256` asset (when present), the exe must report product name `Optimizer` and a
   file version at least as new as the release tag. Anything else is discarded and never run.
-- Click the version label (`v1.7.0`) or tray menu → **Check for updates** to check manually; the
+- Click the version label (`v1.7.1`) or tray menu → **Check for updates** to check manually; the
   pill briefly shows **Up to date** or **Update check failed** (network down, no release published
   yet), and hovering the pill repeats the status message.
 - Switch **Auto-update** off in **Settings** to stop automatic checks entirely: an in-flight download
@@ -238,7 +242,7 @@ bottom of the sidebar), and if a newer one exists it downloads `Optimizer.exe` i
 One command does everything (bump, build, checksum, commit, tag, push, GitHub release):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\release.ps1 -Version 1.7.0 -Notes "What's new in 1.7.0"
+powershell -ExecutionPolicy Bypass -File .\tools\release.ps1 -Version 1.7.1 -Notes "What's new in 1.7.1"
 ```
 
 It needs `gh` logged in (`gh auth status`), `git`, and push access to `g33k-dev-yt/Optimizer`.
@@ -248,16 +252,37 @@ Check for updates), download it, and install it on next exit or via **Restart & 
 Manual equivalent:
 
 1. Bump the version in `src\AssemblyInfo.cs` (`AssemblyVersion` / `AssemblyFileVersion` /
-   `AssemblyInformationalVersion`, e.g. `1.7.0`).
+   `AssemblyInformationalVersion`, e.g. `1.7.1`).
 2. Build: `powershell -ExecutionPolicy Bypass -File .\build.ps1` → `Optimizer.exe`.
 3. Create the checksum file: `(Get-FileHash .\Optimizer.exe -Algorithm SHA256).Hash.ToLower() + "  Optimizer.exe" | Set-Content Optimizer.exe.sha256 -NoNewline -Encoding ascii`.
-4. Publish a GitHub release on `g33k-dev-yt/Optimizer` with tag `v1.7.0` and upload **both**
-   `Optimizer.exe` and `Optimizer.exe.sha256` as release assets (e.g. `gh release create v1.7.0
-   .\Optimizer.exe .\Optimizer.exe.sha256 --repo g33k-dev-yt/Optimizer --title "Optimizer 1.7.0"`).
+4. Publish a GitHub release on `g33k-dev-yt/Optimizer` with tag `v1.7.1` and upload **both**
+   `Optimizer.exe` and `Optimizer.exe.sha256` as release assets (e.g. `gh release create v1.7.1
+   .\Optimizer.exe .\Optimizer.exe.sha256 --repo g33k-dev-yt/Optimizer --title "Optimizer 1.7.1"`).
 
 The feed is `https://api.github.com/repos/g33k-dev-yt/Optimizer/releases/latest`; the updater looks
 for assets literally named `Optimizer.exe` and `Optimizer.exe.sha256`. Set the environment variable
 `OPTIMIZER_UPDATE_URL` to point a test build at a different feed URL.
+
+## Where Optimizer lives (Apps folder)
+
+Optimizer keeps its exe in the `Apps` folder at the root of a local disk — `C:\Apps\Optimizer.exe` by
+default, or `D:\Apps\Optimizer.exe` if that disk already has an `Apps` folder. On every launch:
+
+- If the running exe already sits inside an `Apps` folder at a drive root (directly or in a subfolder,
+  e.g. `C:\Apps\Optimizer\Optimizer.exe`), nothing moves.
+- Otherwise the exe is copied into the `Apps` folder. An existing `<drive>:\Apps` folder wins: the
+  current drive first, then the system drive, then any other fixed disk; if no disk has one yet,
+  `<system drive>\Apps` (`C:\Apps`) is created. The copy is started with the same flags (so an
+  autostart launch stays minimised), takes over the single-instance mutex and rewrites the
+  `Optimizer` logon task and the updater's target to the new path. The old process exits and the new
+  one deletes the old exe.
+- A copy already in `Apps` is never replaced by an older running download; a newer exe replaces it.
+  If the `Apps` copy is locked because it is already running, it is just started (the usual
+  single-instance behaviour).
+- Development copies (an `Optimizer.exe` next to `build.ps1`) are copied to `Apps` to run from, but
+  the build output is left in place.
+- `OPTIMIZER_NO_RELOCATE=1` turns the move off, and `OPTIMIZER_APPS_ROOT=<folder>` points it at
+  another folder (both are for tests/preview builds).
 
 ## Behaviour
 
@@ -268,6 +293,9 @@ for assets literally named `Optimizer.exe` and `Optimizer.exe.sha256`. Set the e
   started without elevation (for example a build with a relaxed manifest), a banner under the page
   title says what is limited and offers **Restart as administrator**; that banner is the only place
   the warning appears.
+- **Lives in the Apps folder** — on launch the exe makes sure it runs from
+  `<drive>:\Apps\Optimizer.exe` (see [Where Optimizer lives](#where-optimizer-lives-apps-folder)), and
+  both the autostart task and auto-update follow it there automatically.
 - **Starts with Windows** — toggle in **Settings**. Autostart is a Task Scheduler logon task named
   `Optimizer` with the highest run level (`Optimizer.exe --autostart`), so it starts elevated and
   minimised to the tray **without** a UAC prompt at logon; a Run-key entry cannot do that for an admin
@@ -289,7 +317,9 @@ for assets literally named `Optimizer.exe` and `Optimizer.exe.sha256`. Set the e
 
 ## Using it
 
-1. Double-click `Optimizer.exe` and accept the UAC prompt (it always runs as administrator).
+1. Double-click `Optimizer.exe` and accept the UAC prompt (it always runs as administrator). If the
+   exe is not in an `Apps` folder yet (for example it was downloaded to `Downloads`), this first
+   launch moves it to `C:\Apps\Optimizer.exe` (or an existing `D:\Apps\...`) and runs it from there.
 2. Pick **Safe** or **Turbo** on the Dashboard (the switch on the right turns boosting on or off).
 3. Leave it running — it sits in the tray and starts with Windows.
 
@@ -358,6 +388,8 @@ Section 15 covers 1.6.0: auto-rule time parsing (`H:mm` / `HH:mm` / `HHmm`, junk
 
 Section 16 covers 1.7.0: the 60-second telemetry history (oldest-first samples, gaps where the sensor is missing, only the newest 60 kept, out-of-range samples clamped), the throttle log (isolated data path, newest-first events with time and temperature, the `Thermal guard engaged · 21:14 · 91 °C` format, older events showing their date, load-guard events without a reading, survival across a reload, cap at 20 events, clearing keeps today's peak), peak temperature today (tracks the highest reading, starts fresh on a new day), and the RAM saver (threshold clamped to 60–90, protected system processes never trimmed, candidate filtering for self / foreground / tiny / protected processes, auto-free only at the threshold and respecting the 60 s cooldown, byte formatting, settings round-trip and junk sanitising).
 
+Section 17 covers 1.7.1: the Apps folder rule (drive-root `X:\Apps`, direct or in a subfolder, case-insensitive; non-root `Apps` folders and everything else are rejected), the copy target `<Apps>\Optimizer.exe`, choosing an existing `Apps` folder (current drive, then system drive, then any other disk, else `<system drive>\Apps`), relaunch arguments (original flags kept, old relocation pairs dropped, paths with spaces quoted, `--moved-from` / `--moved-pid` appended), keeping build checkouts (next to `build.ps1`) while still moving, never replacing a newer `Apps` copy with an older download, and the not-in-Apps check that triggers the move.
+
 ### Debug tracing
 
 Set the environment variable `OPTIMIZER_DEBUG=1` before launching to append a trace to
@@ -368,7 +400,7 @@ Set the environment variable `OPTIMIZER_DEBUG=1` before launching to append a tr
 ```
 Optimizer\
   Optimizer.exe         compiled app
-  ROADMAP.md            planned releases (1.4.0–1.7.0 shipped, next: 1.8.0)
+  ROADMAP.md            planned releases (1.4.0–1.7.1 shipped, next: 1.8.0)
   build.ps1             one-command build
   app.manifest          PerMonitorV2 DPI aware, requireAdministrator
   assets\icon.ico       app + tray icon (generated)
@@ -386,7 +418,8 @@ Optimizer\
   tools\make-icon.ps1   icon generator (System.Drawing)
   tools\release.ps1     one-command release: bump version, build, checksum, tag, push, gh release
   src\
-    AssemblyInfo.cs     product name + version (1.7.0) used by the updater
+    AssemblyInfo.cs     product name + version (1.7.1) used by the updater
+    AppLocation.cs      keeps the exe in <drive>:\Apps\Optimizer.exe (move on launch, cleanup, relaunch args)
     Native.cs           P/Invoke (process priority, timer, CPU/memory sampling)
     Settings.cs         settings.ini (incl. RAM saver keys) + snapshot of original system values
     Presets.cs          Preset model, built-in presets, custom preset store (presets.ini)
@@ -409,7 +442,7 @@ Optimizer\
     Hotkeys.cs          global hotkey helpers: key safety/naming, auto-pick, RegisterHotKey wrappers, repeat guard, foreground check
     SettingsDialog.cs   "Settings" dialog: general toggles, auto rules editor, one-key hotkey capture (built in code)
     MainWindow.cs       flat sidebar window: Dashboard (boost, telemetry, RAM saver, system tweaks, thermal guard, active app), Presets page, Logs page, update pill + What's new panel, admin banner, ✕ hide/right-click menu, auto-rule and hotkey handling (built in code)
-    Program.cs          single instance, tray icon, autostart, --apply-update helper, global exception logging, shutdown restore
+    Program.cs          single instance, tray icon, autostart, Apps-folder relocation hook, --apply-update helper, global exception logging, shutdown restore
     SelfTest.cs         headless engine + updater + crash guard verification (--selftest <log>)
     Diag.cs             opt-in trace log
 ```

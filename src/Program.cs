@@ -50,6 +50,9 @@ namespace Optimizer
             int applyPid = -1;
             string applyTarget = null;
             bool applyRelaunch = false;
+            // relocation handoff: "Optimizer.exe --moved-from "<old exe>" --moved-pid <pid>"
+            string movedFrom = null;
+            int movedPid = 0;
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i];
@@ -62,11 +65,19 @@ namespace Optimizer
                     applyTarget = args[i + 2];
                     i += 2;
                 }
+                else if (a == AppLocation.MovedFromArg && i + 1 < args.Length) { movedFrom = args[i + 1]; i++; }
+                else if (a == AppLocation.MovedPidArg && i + 1 < args.Length) { int.TryParse(args[i + 1], out movedPid); i++; }
                 else if (a == "--relaunch") applyRelaunch = true;
             }
 
             if (selftestLog != null) return SelfTest.Run(selftestLog);
             if (applyPid > 0 && !string.IsNullOrEmpty(applyTarget)) return ApplyUpdateHelper(applyPid, applyTarget, applyRelaunch);
+
+            // keep the exe inside <drive>:\Apps: finish cleaning up an old copy we were moved from,
+            // then move ourselves there when we are still running from somewhere else
+            if (movedFrom != null) AppLocation.FinishMove(movedFrom, movedPid);
+            int relocateExit;
+            if (AppLocation.TryRelocate(args, out relocateExit)) return relocateExit;
 
             settings = Settings.Load();
             engine = new BoostEngine(settings);

@@ -263,6 +263,7 @@ Set the environment variable `OPTIMIZER_DEBUG=1` before launching to append a tr
 ```
 Optimizer\
   Optimizer.exe         compiled app
+  ROADMAP.md            planned releases (1.4.0 and 1.4.1 shipped, next: 1.5.0)
   build.ps1             one-command build
   app.manifest          PerMonitorV2 DPI aware, requireAdministrator
   assets\icon.ico       app + tray icon (generated)

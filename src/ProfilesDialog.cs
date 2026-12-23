@@ -80,7 +80,7 @@ namespace Optimizer
             Content = outer;
 
             Border shell = new Border();
-            shell.CornerRadius = new CornerRadius(22);
+            shell.CornerRadius = new CornerRadius(8);
             LinearGradientBrush bg = new LinearGradientBrush();
             bg.StartPoint = new Point(0, 0);
             bg.EndPoint = new Point(1, 1);
@@ -115,7 +115,7 @@ namespace Optimizer
 
             Border close = new Border();
             close.Width = 30; close.Height = 30;
-            close.CornerRadius = new CornerRadius(15);
+            close.CornerRadius = new CornerRadius(8);
             close.Background = Palette.A(Colors.White, 0.05);
             close.Cursor = Cursors.Hand;
             close.VerticalAlignment = VerticalAlignment.Top;
@@ -137,13 +137,13 @@ namespace Optimizer
             listHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             listHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             sp.Children.Add(listHead);
-            listHead.Children.Add(Eyebrow("YOUR APPS", 0, 0));
+            listHead.Children.Add(Eyebrow("Your apps", 0, 0));
             countText = Ui.Mono("", 10, Palette.Dim, FontWeights.Bold);
             listHead.Children.Add(countText);
             Grid.SetColumn(countText, 1);
 
             Border listWrap = new Border();
-            listWrap.CornerRadius = new CornerRadius(14);
+            listWrap.CornerRadius = new CornerRadius(8);
             listWrap.Background = Palette.A(Color.FromRgb(0, 0, 0), 0.22);
             listWrap.BorderThickness = new Thickness(1);
             listWrap.BorderBrush = Palette.A(Colors.White, 0.10);
@@ -167,7 +167,7 @@ namespace Optimizer
             listStack.Children.Add(ruleList);
 
             // ---- add form: 1. the app
-            sp.Children.Add(Eyebrow("ADD A PROFILE \u00B7 STEP 1 \u00B7 PICK THE APP", 18, 7));
+            sp.Children.Add(Eyebrow("Add a profile \u00B7 Step 1 \u00B7 Pick the app", 18, 7));
 
             Grid appRow = new Grid();
             appRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -177,7 +177,7 @@ namespace Optimizer
 
             appDisplay = new Border();
             appDisplay.Height = 46;
-            appDisplay.CornerRadius = new CornerRadius(12);
+            appDisplay.CornerRadius = new CornerRadius(6);
             appDisplay.Background = Palette.A(Color.FromRgb(0, 0, 0), 0.28);
             appDisplay.BorderThickness = new Thickness(1);
             appDisplay.BorderBrush = Palette.A(Colors.White, 0.18);
@@ -195,7 +195,7 @@ namespace Optimizer
             appStack.Children.Add(appInfoText);
 
             runningBtn = new GlassButton("Running apps \u25BE", false, Palette.Mint, 46);
-            runningBtn.CornerRadius = new CornerRadius(12);
+            runningBtn.CornerRadius = new CornerRadius(6);
             runningBtn.Margin = new Thickness(8, 0, 0, 0);
             runningBtn.Padding = new Thickness(12, 0, 12, 0);
             ToolTipService.SetToolTip(runningBtn, "Show the apps that are open right now and pick one");
@@ -204,7 +204,7 @@ namespace Optimizer
             Grid.SetColumn(runningBtn, 1);
 
             GlassButton browseBtn = new GlassButton("Browse\u2026", false, Palette.Mint, 46);
-            browseBtn.CornerRadius = new CornerRadius(12);
+            browseBtn.CornerRadius = new CornerRadius(6);
             browseBtn.Margin = new Thickness(8, 0, 0, 0);
             browseBtn.Padding = new Thickness(12, 0, 12, 0);
             ToolTipService.SetToolTip(browseBtn, "Pick an app that is not running from Explorer (any .exe or shortcut)");
@@ -214,7 +214,7 @@ namespace Optimizer
 
             // collapsible list of running apps
             runningPanel = new Border();
-            runningPanel.CornerRadius = new CornerRadius(12);
+            runningPanel.CornerRadius = new CornerRadius(6);
             runningPanel.Background = Palette.A(Color.FromRgb(0, 0, 0), 0.24);
             runningPanel.BorderThickness = new Thickness(1);
             runningPanel.BorderBrush = Palette.A(Palette.Mint, 0.28);
@@ -232,7 +232,7 @@ namespace Optimizer
             runningScroll.Content = runningList;
 
             // ---- 2. the preset
-            sp.Children.Add(Eyebrow("STEP 2 \u00B7 SWITCH TO PRESET", 14, 7));
+            sp.Children.Add(Eyebrow("Step 2 \u00B7 Switch to a preset", 14, 7));
 
             presetWrap = new WrapPanel();
             sp.Children.Add(presetWrap);
@@ -276,13 +276,13 @@ namespace Optimizer
 
             GlassButton done = new GlassButton("Done", false, Palette.Mint, 38);
             done.Width = 92;
-            done.CornerRadius = new CornerRadius(12);
+            done.CornerRadius = new CornerRadius(6);
             done.Clicked += delegate { Close(); };
             actions.Children.Add(done);
 
             addBtn = new GlassButton("Add profile", true, Palette.Mint, 38);
             addBtn.MinWidth = 132;
-            addBtn.CornerRadius = new CornerRadius(12);
+            addBtn.CornerRadius = new CornerRadius(6);
             addBtn.Margin = new Thickness(10, 0, 0, 0);
             ToolTipService.SetToolTip(addBtn, "Save this app \u2192 preset rule");
             addBtn.Clicked += delegate { AddRule(); };
@@ -291,7 +291,7 @@ namespace Optimizer
 
         static TextBlock Eyebrow(string text, double top, double bottom)
         {
-            TextBlock t = Ui.Mono(text, 10, Palette.Dim, FontWeights.Bold);
+            TextBlock t = Ui.Txt(text, 12.5, Palette.Muted, FontWeights.SemiBold, Palette.Sans);
             t.Margin = new Thickness(0, top, 0, bottom);
             return t;
         }
@@ -388,7 +388,7 @@ namespace Optimizer
         Border RunningAppRow(RunningApp app)
         {
             Border row = new Border();
-            row.CornerRadius = new CornerRadius(9);
+            row.CornerRadius = new CornerRadius(6);
             row.Padding = new Thickness(10, 6, 10, 6);
             row.Margin = new Thickness(0, 0, 0, 2);
             row.Background = Brushes.Transparent;
@@ -663,7 +663,7 @@ namespace Optimizer
                 GlassButton rm = new GlassButton("\u2715", false, Palette.Danger, 26);
                 rm.Width = 26;
                 rm.Padding = new Thickness(0);
-                rm.CornerRadius = new CornerRadius(13);
+                rm.CornerRadius = new CornerRadius(8);
                 rm.VerticalAlignment = VerticalAlignment.Center;
                 ToolTipService.SetToolTip(rm, "Remove this profile");
                 AppProfile captured = rule;

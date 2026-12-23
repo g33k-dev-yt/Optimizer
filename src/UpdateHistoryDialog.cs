@@ -45,7 +45,7 @@ namespace Optimizer
             Content = outer;
 
             Border shell = new Border();
-            shell.CornerRadius = new CornerRadius(22);
+            shell.CornerRadius = new CornerRadius(8);
             LinearGradientBrush bg = new LinearGradientBrush();
             bg.StartPoint = new Point(0, 0);
             bg.EndPoint = new Point(1, 1);
@@ -80,7 +80,7 @@ namespace Optimizer
 
             Border close = new Border();
             close.Width = 30; close.Height = 30;
-            close.CornerRadius = new CornerRadius(15);
+            close.CornerRadius = new CornerRadius(8);
             close.Background = Palette.A(Colors.White, 0.05);
             close.Cursor = Cursors.Hand;
             close.VerticalAlignment = VerticalAlignment.Top;
@@ -97,7 +97,7 @@ namespace Optimizer
 
             // ---- running version
             Border now = new Border();
-            now.CornerRadius = new CornerRadius(14);
+            now.CornerRadius = new CornerRadius(8);
             now.Background = Palette.A(Palette.Mint, 0.07);
             now.BorderThickness = new Thickness(1);
             now.BorderBrush = Palette.A(Palette.Mint, 0.24);
@@ -117,7 +117,7 @@ namespace Optimizer
             Grid.SetColumn(nowVersion, 1);
 
             // ---- list
-            TextBlock eyebrow = Ui.Mono(items.Count == 0 ? "NO UPDATES INSTALLED YET" : items.Count + (items.Count == 1 ? " UPDATE INSTALLED" : " UPDATES INSTALLED"), 10, Palette.Dim, FontWeights.Bold);
+            TextBlock eyebrow = Ui.Txt(items.Count == 0 ? "No updates installed yet" : items.Count + (items.Count == 1 ? " update installed" : " updates installed"), 12.5, Palette.Muted, FontWeights.SemiBold, Palette.Sans);
             eyebrow.Margin = new Thickness(0, 18, 0, 8);
             sp.Children.Add(eyebrow);
 
@@ -160,7 +160,7 @@ namespace Optimizer
 
             GlassButton done = new GlassButton("Close", false, Palette.Mint, 38);
             done.Width = 100;
-            done.CornerRadius = new CornerRadius(12);
+            done.CornerRadius = new CornerRadius(6);
             done.Clicked += delegate { Close(); };
             footer.Children.Add(done);
             Grid.SetColumn(done, 1);
@@ -197,13 +197,13 @@ namespace Optimizer
             if (latest)
             {
                 Border badge = new Border();
-                badge.CornerRadius = new CornerRadius(9);
+                badge.CornerRadius = new CornerRadius(6);
                 badge.Background = Palette.A(Palette.Mint, 0.10);
                 badge.BorderThickness = new Thickness(1);
                 badge.BorderBrush = Palette.A(Palette.Mint, 0.30);
                 badge.Padding = new Thickness(9, 3, 9, 4);
                 badge.VerticalAlignment = VerticalAlignment.Top;
-                badge.Child = Ui.Mono("LATEST INSTALL", 9, Palette.Mint, FontWeights.Bold);
+                badge.Child = Ui.Txt("Latest install", 10.5, Palette.Green, FontWeights.SemiBold, Palette.Sans);
                 row.Children.Add(badge);
                 Grid.SetColumn(badge, 1);
             }

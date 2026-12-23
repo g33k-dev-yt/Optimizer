@@ -132,7 +132,7 @@ namespace Optimizer
             try
             {
                 if (Process.GetProcessesByName("Buster").Length > 0)
-                    engine.SetNotice("The old Buster is still running \u2014 exit it from its tray icon so the two don't fight over Windows settings");
+                    engine.SetNotice("The old Buster is still running \u2014 exit it from its tray icon first");
             }
             catch { }
 

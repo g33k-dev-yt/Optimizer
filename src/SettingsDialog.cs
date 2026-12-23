@@ -167,15 +167,15 @@ namespace Optimizer
 
         static TextBlock Eyebrow(string text)
         {
-            TextBlock t = Ui.Mono(text, 10, Palette.Dim, FontWeights.Bold);
-            t.Margin = new Thickness(2, 0, 0, 8);
+            TextBlock t = Ui.Txt(text, 13, Palette.Muted, FontWeights.SemiBold, Palette.Sans);
+            t.Margin = new Thickness(2, 2, 0, 8);
             return t;
         }
 
         static Border Section()
         {
             Border b = new Border();
-            b.CornerRadius = new CornerRadius(14);
+            b.CornerRadius = new CornerRadius(8);
             b.Background = Palette.A(Color.FromRgb(0, 0, 0), 0.22);
             b.BorderThickness = new Thickness(1);
             b.BorderBrush = Palette.A(Colors.White, 0.10);
@@ -242,7 +242,7 @@ namespace Optimizer
         static void MakePicker(Border b)
         {
             b.Height = 30;
-            b.CornerRadius = new CornerRadius(15);
+            b.CornerRadius = new CornerRadius(8);
             b.Padding = new Thickness(12, 0, 10, 0);
             b.Cursor = Cursors.Hand;
             b.VerticalAlignment = VerticalAlignment.Center;
@@ -260,7 +260,7 @@ namespace Optimizer
             Content = outer;
 
             Border shell = new Border();
-            shell.CornerRadius = new CornerRadius(22);
+            shell.CornerRadius = new CornerRadius(8);
             LinearGradientBrush bg = new LinearGradientBrush();
             bg.StartPoint = new Point(0, 0);
             bg.EndPoint = new Point(1, 1);
@@ -295,7 +295,7 @@ namespace Optimizer
 
             Border close = new Border();
             close.Width = 30; close.Height = 30;
-            close.CornerRadius = new CornerRadius(15);
+            close.CornerRadius = new CornerRadius(8);
             close.Background = Palette.A(Colors.White, 0.05);
             close.Cursor = Cursors.Hand;
             close.VerticalAlignment = VerticalAlignment.Top;
@@ -333,7 +333,7 @@ namespace Optimizer
 
         void BuildGeneralSection(StackPanel body)
         {
-            body.Children.Add(Eyebrow("GENERAL"));
+            body.Children.Add(Eyebrow("General"));
             Border card = Section();
             body.Children.Add(card);
             StackPanel sp = new StackPanel();
@@ -378,7 +378,7 @@ namespace Optimizer
 
         void BuildAutoRulesSection(StackPanel body)
         {
-            TextBlock eye = Eyebrow("AUTO RULES");
+            TextBlock eye = Eyebrow("Auto rules");
             eye.Margin = new Thickness(2, 16, 0, 8);
             body.Children.Add(eye);
 
@@ -452,7 +452,7 @@ namespace Optimizer
             sp.Children.Add(windowList);
 
             addWindowBtn = new GlassButton("+ Add window", false, Palette.Mint, 30);
-            addWindowBtn.CornerRadius = new CornerRadius(15);
+            addWindowBtn.CornerRadius = new CornerRadius(8);
             addWindowBtn.Padding = new Thickness(12, 0, 12, 0);
             addWindowBtn.HorizontalAlignment = HorizontalAlignment.Left;
             addWindowBtn.Margin = new Thickness(0, 2, 0, 6);
@@ -494,7 +494,7 @@ namespace Optimizer
 
         void BuildHotkeySection(StackPanel body)
         {
-            TextBlock eye = Eyebrow("ONE-KEY HOTKEY");
+            TextBlock eye = Eyebrow("One-key hotkey");
             eye.Margin = new Thickness(2, 16, 0, 8);
             body.Children.Add(eye);
 
@@ -526,7 +526,7 @@ namespace Optimizer
             keyBox = new Border();
             keyBox.MinWidth = 170;
             keyBox.Height = 32;
-            keyBox.CornerRadius = new CornerRadius(10);
+            keyBox.CornerRadius = new CornerRadius(6);
             keyBox.Padding = new Thickness(14, 0, 14, 0);
             keyBox.Cursor = Cursors.Hand;
             keyBox.VerticalAlignment = VerticalAlignment.Center;
@@ -588,7 +588,7 @@ namespace Optimizer
 
             choiceCard = new Border();
             choiceCard.Margin = new Thickness(10);
-            choiceCard.CornerRadius = new CornerRadius(12);
+            choiceCard.CornerRadius = new CornerRadius(6);
             choiceCard.Background = Palette.B(Palette.BgTop);
             choiceCard.BorderBrush = Palette.A(Colors.White, 0.16);
             choiceCard.BorderThickness = new Thickness(1);
@@ -837,7 +837,7 @@ namespace Optimizer
             if (ruleStatus == null) return;
             if (!settings.AutoRules)
             {
-                ruleStatus.Text = "AUTO RULES ARE OFF \u2014 NOTHING IS SWITCHED FOR YOU";
+                ruleStatus.Text = "Auto rules are off \u2014 nothing is switched for you";
                 ruleStatus.Foreground = Palette.B(Palette.Dim);
                 return;
             }
@@ -846,18 +846,18 @@ namespace Optimizer
             string name = AutoRules.ActivePreset(settings, onBattery, DateTime.Now, out reason);
             if (string.IsNullOrEmpty(name))
             {
-                ruleStatus.Text = "ACTIVE NOW \u00B7 NO RULE MATCHES \u2014 YOUR CURRENT SETUP STAYS";
+                ruleStatus.Text = "Active now \u00B7 No rule matches \u2014 your current setup stays";
                 ruleStatus.Foreground = Palette.B(Palette.Muted);
                 return;
             }
             Preset p = Resolve(name);
             if (p == null)
             {
-                ruleStatus.Text = "ACTIVE NOW \u00B7 " + AutoRules.Describe(reason, name).ToUpperInvariant() + " \u2014 PRESET NOT FOUND";
+                ruleStatus.Text = "Active now \u00B7 " + AutoRules.Describe(reason, name) + " \u2014 preset not found";
                 ruleStatus.Foreground = Palette.B(Palette.Amber);
                 return;
             }
-            ruleStatus.Text = "ACTIVE NOW \u00B7 " + AutoRules.Describe(reason, p.Name).ToUpperInvariant();
+            ruleStatus.Text = "Active now \u00B7 " + AutoRules.Describe(reason, p.Name);
             ruleStatus.Foreground = Palette.B(Palette.Mint);
         }
 
@@ -873,16 +873,16 @@ namespace Optimizer
             {
                 if (settings.HotkeyEnabled)
                 {
-                    msg = "HOTKEY ON \u00B7 " + Hotkeys.Summary(settings.HotkeyKey, settings.HotkeyAction).ToUpperInvariant();
+                    msg = "Hotkey on \u00B7 " + Hotkeys.Summary(settings.HotkeyKey, settings.HotkeyAction);
                     col = Palette.Mint;
                 }
                 else
                 {
-                    msg = "HOTKEY OFF";
+                    msg = "Hotkey off";
                     col = Palette.Dim;
                 }
             }
-            hotkeyMessage.Text = msg.ToUpperInvariant();
+            hotkeyMessage.Text = msg;
             hotkeyMessage.Foreground = Palette.B(col);
         }
 

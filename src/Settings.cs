@@ -33,6 +33,9 @@ namespace Optimizer
         public bool HotkeyEnabled = false;
         public int HotkeyKey = 0;             // virtual-key code; 0 = not chosen yet (the app picks a free key)
         public string HotkeyAction = "toggle"; // toggle | window | preset
+        // RAM SAVER (1.7.0): free memory automatically when use reaches the threshold
+        public bool RamSaverAuto = false;
+        public int RamSaverThreshold = RamSaver.DefaultThreshold; // percent of RAM in use
 
         // ---- snapshot of original system state (so we can always undo) ----
         public bool SnapshotValid = false;
@@ -123,6 +126,8 @@ namespace Optimizer
                 case "HotkeyEnabled": HotkeyEnabled = ParseBool(v, HotkeyEnabled); break;
                 case "HotkeyKey": HotkeyKey = ParseInt(v, HotkeyKey); break;
                 case "HotkeyAction": HotkeyAction = v; break;
+                case "RamSaverAuto": RamSaverAuto = ParseBool(v, RamSaverAuto); break;
+                case "RamSaverThreshold": RamSaverThreshold = ParseInt(v, RamSaverThreshold); break;
                 case "SnapshotValid": SnapshotValid = ParseBool(v, SnapshotValid); break;
                 case "OrigPowerPlan": OrigPowerPlan = v; break;
                 case "RegAllowAutoGameMode": RegAllowAutoGameMode = ParseInt(v, RegAllowAutoGameMode); break;
@@ -165,6 +170,7 @@ namespace Optimizer
             if (RuleSchedule == null) RuleSchedule = "";
             if (HotkeyKey < 0 || HotkeyKey > 254) HotkeyKey = 0;
             HotkeyAction = Hotkeys.CleanAction(HotkeyAction);
+            RamSaverThreshold = RamSaver.ClampThreshold(RamSaverThreshold);
         }
 
         public void Save()
@@ -192,6 +198,8 @@ namespace Optimizer
                 sb.AppendLine("HotkeyEnabled=" + (HotkeyEnabled ? "true" : "false"));
                 sb.AppendLine("HotkeyKey=" + HotkeyKey.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("HotkeyAction=" + Hotkeys.CleanAction(HotkeyAction));
+                sb.AppendLine("RamSaverAuto=" + (RamSaverAuto ? "true" : "false"));
+                sb.AppendLine("RamSaverThreshold=" + RamSaverThreshold.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("SnapshotValid=" + (SnapshotValid ? "true" : "false"));
                 sb.AppendLine("OrigPowerPlan=" + (OrigPowerPlan ?? ""));
                 sb.AppendLine("RegAllowAutoGameMode=" + RegAllowAutoGameMode.ToString(CultureInfo.InvariantCulture));

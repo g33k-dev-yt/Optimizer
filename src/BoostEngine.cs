@@ -798,10 +798,12 @@ namespace Optimizer
             s.ThrottleOrigDc = dc;
             thermalThrottled = true;
             s.Save();
+            TelemetryLog.Record("engaged", tempC, DateTime.Now);
         }
 
         void ReleaseThrottle()
         {
+            bool wasThrottled = thermalThrottled;
             string g = s.ThrottledScheme;
             if (g != "" && s.ThrottleOrigAc >= 0 && s.ThrottleOrigDc >= 0)
             {
@@ -814,6 +816,7 @@ namespace Optimizer
             s.ThrottleOrigDc = -1;
             thermalThrottled = false;
             s.Save();
+            if (wasThrottled) TelemetryLog.Record("released", tempC, DateTime.Now);
         }
 
         void EnsureThrottleOnActive()

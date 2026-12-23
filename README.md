@@ -1,10 +1,12 @@
 # Optimizer
 
 A tiny, good-looking Windows 11 performance booster for **games and creative apps**.
-One ~425 KB `Optimizer.exe` — no installer, no runtime to download, no telemetry, no accounts.
+One ~450 KB `Optimizer.exe` — no installer, no runtime to download, no telemetry, no accounts.
 The only network traffic is the automatic update check against GitHub Releases (see [Auto-update](#auto-update)).
+The interface is a flat, native-looking Windows utility with a left sidebar: **Dashboard**, **Presets**,
+**App profiles**, **Logs** and **Settings**.
 
-![Optimizer with the preset bar](docs/screenshot-safe.png)
+![Optimizer dashboard](docs/screenshot-safe.png)
 
 ## What it does
 
@@ -24,7 +26,7 @@ defaults, or exit.
 - **Foreground boost** only raises the app you are actually using; when you switch to another
   window the previous app is put back to Normal priority. Optimizer runs elevated, so even
   administrator apps can be boosted (Windows blocks a priority change only from a lower-privileged
-  process — in that rare case the UI shows "ELEVATED APP").
+  process — in that rare case the Active app card's badge reads "Elevated app").
 - **Thermal guard** reads the CPU temperature (hardware-monitor WMI namespaces if installed, else
   the ACPI thermal zone) and temporarily caps the CPU at **92 % (AC) / 88 % (DC)**, restoring the
   exact original value once it cools down. If the firmware exposes no sensor it falls back to a
@@ -34,11 +36,45 @@ defaults, or exit.
   The only network access is the update check (`api.github.com`, see [Auto-update](#auto-update)); it
   never sends any personal data and can be switched off with **Auto-update** in the **Settings** dialog.
 
+## Dashboard: live telemetry, RAM saver and Logs
+
+The **Dashboard** puts everything you touch often on one screen.
+
+- **Boost card** — one master switch turns boosting on or off, the **Safe / Turbo** segment picks the
+  profile, and the active preset name sits next to it. The header's status badge is the single status
+  readout: **Active** (green), **Active · Cooling** (amber while the thermal guard is limiting the
+  CPU), **Crash guard active** (red) or **Paused** (grey).
+- **Live telemetry** — CPU load, CPU temperature and memory use with a 60-second sparkline each,
+  drawn once per second. The CPU and memory lines use the neutral blue accent; the temperature line
+  and reading are green normally, amber once the chip is within 8 °C of the throttle limit and red at
+  or above it, with a faint line marking the limit. Without a sensor the temperature column reads
+  "No sensor" (or "Needs admin").
+- **RAM saver** — **Free up RAM** trims the working set of background apps (never the foreground app,
+  Optimizer itself, tiny processes or protected system processes) and purges the standby list, so
+  cached file data is dropped. Nothing is closed and nothing is changed permanently. **Auto** frees
+  memory by itself once use reaches the threshold — **−** / **+** step it between 60 % and 90 %
+  (default 75 %), with a 60-second cooldown — and the last cleanup's freed amount and time are shown
+  under the bar. Stored in `settings.ini` (`RamSaverAuto`, `RamSaverThreshold`).
+- **System tweaks** — power plan and timer values, plus plain switches for **Game Mode + DVR off**,
+  **Foreground priority** and **Crash guard**.
+- **Thermal guard** — the one place with the switch and the limit: live temperature, status
+  (**Armed**, **Throttled · cooling**, **Standby**, **Load guard**, **Off**, or **Sensor needs admin**),
+  and the "Throttles at 88 °C, resumes at 80 °C" line.
+- **Active app** — the foreground app with a sentence-case badge: **Not boosted**,
+  **Boosted · Above normal / High**, **Profile · name** or **Elevated app**.
+
+The **Logs** page keeps the thermal guard history: peak temperature today (red at 90 °C or more, amber
+from 80 °C), every engage and release event with time and temperature (e.g.
+"Thermal guard engaged · 21:14 · 91 °C", newest first, last 20 kept), **Clear events**, and the
+**Crash reports** button. The log lives in `%APPDATA%\Optimizer\telemetry.ini`. The **App profiles**
+and **Settings** sidebar entries open their dialogs.
+
 ## Presets
 
-The bar under the title holds ready-made presets plus your own. Clicking a chip applies the whole
-bundle in one step (and switches boosting on); the active chip lights up in the current accent
-colour. If you change an option by hand, the chip turns off until the settings match a preset again.
+The **Presets** page in the sidebar holds four ready-made presets plus your own. Click a row to apply
+the whole bundle in one step (and switch boosting on); the active row is highlighted and tagged
+**Active** in green. If you change an option by hand, the tag turns off until the settings match a
+preset again.
 
 | Built-in | Mode | Thermal guard | Game Mode + DVR off | Foreground boost |
 |---|---|---|---|---|
@@ -47,14 +83,16 @@ colour. If you change an option by hand, the chip turns off until the settings m
 | **Creative** | Turbo | on, 90 °C | off | on |
 | **Quiet** | Safe | on, 78 °C | off | off |
 
+![Presets page](docs/screenshot-presets.png)
+
 **Your own presets**
 
-- Click **+ New preset** at the end of the bar.
+- Click **+ New preset** at the top of the Presets page.
 - Name it (up to 24 characters), pick Safe or Turbo, toggle Thermal guard, Game Mode + DVR,
   Foreground priority boost, and set the throttle temperature with the **− / +** stepper (70–95 °C).
-- **Save preset** (or Enter) saves it, applies it immediately and adds a chip with a small **✕**.
-- **Right-click** a custom chip to edit it; click its **✕** to delete it (the applied settings stay
-  as they are). Built-in chips cannot be edited or removed.
+- **Save preset** (or Enter) saves it, applies it immediately and adds a row to the list.
+- **Edit** or **right-click** a custom row to change it; **Delete** removes it (the applied settings
+  stay as they are). Built-in presets cannot be edited or removed.
 - Names must be unique (case-insensitive) and can't reuse a built-in name; up to 12 custom presets.
 - Custom presets are stored in `%APPDATA%\Optimizer\presets.ini` and survive restarts. A corrupt or
   hand-edited file is salvaged entry by entry; bad limits are clamped to 70–95 °C.
@@ -66,7 +104,7 @@ colour. If you change an option by hand, the chip turns off until the settings m
 Profiles let Optimizer follow what you are doing: pick an app and a preset, and whenever that app is in
 front Optimizer applies the preset; when you switch to something else, your previous setup comes back.
 
-- Click **App profiles** at the end of the preset bar to open the manager.
+- Click **App profiles** in the sidebar to open the manager.
 - Pick the app: **Running apps ▾** opens the list of apps that are open right now (name, window title
   and memory); click a row to select it. For an app that is not running, **Browse…** opens the standard
   File Explorer dialog and you choose its `.exe` (a `.lnk` shortcut works too). Then choose a preset
@@ -74,7 +112,7 @@ front Optimizer applies the preset; when you switch to something else, your prev
   case-insensitively. Rules are saved the moment you add or remove one, so **Done** only closes the
   dialog.
 - A profile only acts while boosting is on and the crash guard is not active. While a profile is in
-  charge the status chip under the mode switch reads **PROFILE · GAMING** (and a notice names the app).
+  charge the Active app card's badge reads **Profile · Gaming** (and a notice names the app).
 - Manual changes you make while a profile is active are remembered as your new "normal" setup, so
   switching away restores what you last chose — not the setup from before the profile ran.
 - A rule whose preset was deleted stays in the list but stays dormant until you point it at an
@@ -86,7 +124,7 @@ front Optimizer applies the preset; when you switch to something else, your prev
 
 ## Auto rules, hotkey & Settings
 
-Click **Settings** in the footer to open one dialog that holds every option: **Start with Windows**,
+Click **Settings** in the sidebar to open one dialog that holds every option: **Start with Windows**,
 **Auto-update**, **Crash guard**, the **auto rules** and the **one-key hotkey**. Changes are saved the
 moment you flip a switch or pick a value; **Esc** or the ✕ closes the dialog.
 
@@ -101,7 +139,7 @@ moment you flip a switch or pick a value; **Esc** or the ✕ closes the dialog.
   by hand afterwards — a manual pick stays until the next rule change.
 - Set a picker to **No change** to ignore that rule. Rules wait while the crash guard is protecting
   the PC and never interrupt an app profile.
-- When a rule fires, the card shows a notice like **Auto rule · On battery → Quiet**.
+- When a rule fires, the Dashboard's boost card shows a notice like **Auto rule · On battery → Quiet**.
 - Stored in `settings.ini` (`AutoRules`, `RuleBattery`, `RuleAc`, `RuleSchedule`,
   `HotkeyEnabled`, `HotkeyKey`, `HotkeyAction`).
 
@@ -129,7 +167,7 @@ moment you flip a switch or pick a value; **Esc** or the ✕ closes the dialog.
 
 The crash guard watches the PC while Optimizer runs and, if the machine looks about to freeze or
 blue-screen, it deliberately lowers performance to protect the hardware and writes a report you can
-hand to a repair shop. It is on by default (toggle **Crash guard** in the Boost profile card) and
+hand to a repair shop. It is on by default (toggle **Crash guard** in the **System tweaks** card) and
 only reacts to sustained, extreme readings.
 
 - **What counts as a crash risk** — every second Optimizer scores CPU load, memory pressure, commit
@@ -142,8 +180,8 @@ only reacts to sustained, extreme readings.
   at **65 % on AC / 60 % on battery** (`PROCTHROTTLEMAX`, original values remembered in
   `settings.ini`), lowers up to 40 memory-hungry background processes to Below Normal priority, and
   writes the report before trying anything else.
-- **While active** the status pill reads **CRASH GUARD · PROTECTING**, the crash guard row shows
-  **ACTIVE · risk N**, and the footer button shows **Crash reports · N**. Boosting is paused; once
+- **While active** the header status badge reads **Crash guard active** in red and the **Crash
+  reports** button on the **Logs** page shows how many reports are on disk. Boosting is paused; once
   the readings stay calm for 8 ticks in a row the guard releases itself, lifts the CPU cap, and
   boosting resumes.
 - **If Optimizer is closed or killed while the cap is on**, the next launch lifts the cap from the
@@ -154,30 +192,31 @@ only reacts to sustained, extreme readings.
   (`report.pdf`, ~3 pages) plus `log.txt` (second-by-second readings and actions) and `summary.txt`:
   what happened and why, what Optimizer changed, PC hardware/Windows details, health readings with
   a graph, the busiest processes, recent System event-log errors/warnings (24 h) and notes for the
-  repair shop. The newest 15 incidents are kept; older ones are pruned. The footer's **Crash reports**
-  button lists them with **Open PDF** / **Folder** buttons.
+  repair shop. The newest 15 incidents are kept; older ones are pruned. The **Crash reports** button
+  on the **Logs** page lists them with **Open PDF** / **Folder** buttons.
 - **Unhandled errors** are appended to `%APPDATA%\Optimizer\logs\exceptions.log` (rotated to `.old`
   past 512 KB) so a crash in Optimizer itself leaves a trace.
 
 ## Auto-update
 
 Optimizer keeps itself current. A few seconds after launch (and then every 6 hours) it asks GitHub
-Releases for the latest version, compares it with the version built into the exe (`v1.6.0` next to
-the logo), and if a newer one exists it downloads `Optimizer.exe` into
+Releases for the latest version, compares it with the version built into the exe (`v1.7.0` at the
+bottom of the sidebar), and if a newer one exists it downloads `Optimizer.exe` into
 `%APPDATA%\Optimizer\update\` in the background.
 
-- The title-bar pill shows progress: **DOWNLOADING v1.6.0 · 42%** → **UPDATE v1.6.0 READY** with a
-  **Restart & update** button. Clicking it restarts Optimizer on the new version right away.
+- The header pill shows progress: **Downloading v1.7.0 · 42%** → **Update v1.7.0 ready** with a
+  **What's new** link and a **Restart & update** button. Clicking the button restarts Optimizer on the
+  new version right away.
 - You can ignore it: a downloaded update is installed **silently when you exit** (via ✕ or the tray
   menu) and the new version is used the next time Optimizer starts. A tray notification appears once
-  when an update becomes ready, and the tray tooltip shows `· update 1.6.0 ready`.
-- **What's new panel**: click the update pill (or the **WHAT'S NEW** link on it) to open a small panel under the pill with the release notes from the GitHub release and three choices: **Restart & update**, **Remind me later** and **Skip this version**. **Remind me later** hides the pill and the tray tip for 24 hours; the downloaded update stays on disk but is *not* installed when you exit. **Skip this version** deletes the staged download and stops automatic checks from offering that release again (a newer release is offered as usual). Checking by hand (clicking the version label or tray · Check for updates) clears a skip and ends a snooze, so the release is offered again. Both choices are saved in `settings.ini` (`SkipUpdateVersion`, `SnoozeUntilTicks`).
-- **Update history**: right-click the version label, use the tray menu · **Update history**, or the **UPDATE HISTORY** link in the What's new panel. The dialog lists every version Optimizer installed over the exe, with the date and the version it replaced (`%APPDATA%\Optimizer\update-history.ini`, newest first, last 20 installs). The notes and release page are kept in `update\pending.ini`, so the What's new panel still has them after a restart before the update is installed.
+  when an update becomes ready, and the tray tooltip shows `· update 1.7.0 ready`.
+- **What's new panel**: click the update pill (or the **What's new** link on it) to open a small panel under the pill with the release notes from the GitHub release and three choices: **Restart & update**, **Remind me later** and **Skip this version**. **Remind me later** hides the pill and the tray tip for 24 hours; the downloaded update stays on disk but is *not* installed when you exit. **Skip this version** deletes the staged download and stops automatic checks from offering that release again (a newer release is offered as usual). Checking by hand (clicking the version label or tray · Check for updates) clears a skip and ends a snooze, so the release is offered again. Both choices are saved in `settings.ini` (`SkipUpdateVersion`, `SnoozeUntilTicks`).
+- **Update history**: right-click the version label, use the tray menu · **Update history**, or the **Update history** link in the What's new panel. The dialog lists every version Optimizer installed over the exe, with the date and the version it replaced (`%APPDATA%\Optimizer\update-history.ini`, newest first, last 20 installs). The notes and release page are kept in `update\pending.ini`, so the What's new panel still has them after a restart before the update is installed.
 - Every download is verified before it is accepted: SHA-256 checksum against the release's
   `Optimizer.exe.sha256` asset (when present), the exe must report product name `Optimizer` and a
   file version at least as new as the release tag. Anything else is discarded and never run.
-- Click the version label (`v1.6.0`) or tray menu → **Check for updates** to check manually; the
-  pill briefly shows **UP TO DATE** or **UPDATE CHECK FAILED** (network down, no release published
+- Click the version label (`v1.7.0`) or tray menu → **Check for updates** to check manually; the
+  pill briefly shows **Up to date** or **Update check failed** (network down, no release published
   yet), and hovering the pill repeats the status message.
 - Switch **Auto-update** off in **Settings** to stop automatic checks entirely: an in-flight download
   is aborted, a downloaded update is deleted and the pill disappears (manual checks still work); the
@@ -199,7 +238,7 @@ the logo), and if a newer one exists it downloads `Optimizer.exe` into
 One command does everything (bump, build, checksum, commit, tag, push, GitHub release):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\release.ps1 -Version 1.6.0 -Notes "What's new in 1.6.0"
+powershell -ExecutionPolicy Bypass -File .\tools\release.ps1 -Version 1.7.0 -Notes "What's new in 1.7.0"
 ```
 
 It needs `gh` logged in (`gh auth status`), `git`, and push access to `g33k-dev-yt/Optimizer`.
@@ -209,12 +248,12 @@ Check for updates), download it, and install it on next exit or via **Restart & 
 Manual equivalent:
 
 1. Bump the version in `src\AssemblyInfo.cs` (`AssemblyVersion` / `AssemblyFileVersion` /
-   `AssemblyInformationalVersion`, e.g. `1.6.0`).
+   `AssemblyInformationalVersion`, e.g. `1.7.0`).
 2. Build: `powershell -ExecutionPolicy Bypass -File .\build.ps1` → `Optimizer.exe`.
 3. Create the checksum file: `(Get-FileHash .\Optimizer.exe -Algorithm SHA256).Hash.ToLower() + "  Optimizer.exe" | Set-Content Optimizer.exe.sha256 -NoNewline -Encoding ascii`.
-4. Publish a GitHub release on `g33k-dev-yt/Optimizer` with tag `v1.6.0` and upload **both**
-   `Optimizer.exe` and `Optimizer.exe.sha256` as release assets (e.g. `gh release create v1.6.0
-   .\Optimizer.exe .\Optimizer.exe.sha256 --repo g33k-dev-yt/Optimizer --title "Optimizer 1.6.0"`).
+4. Publish a GitHub release on `g33k-dev-yt/Optimizer` with tag `v1.7.0` and upload **both**
+   `Optimizer.exe` and `Optimizer.exe.sha256` as release assets (e.g. `gh release create v1.7.0
+   .\Optimizer.exe .\Optimizer.exe.sha256 --repo g33k-dev-yt/Optimizer --title "Optimizer 1.7.0"`).
 
 The feed is `https://api.github.com/repos/g33k-dev-yt/Optimizer/releases/latest`; the updater looks
 for assets literally named `Optimizer.exe` and `Optimizer.exe.sha256`. Set the environment variable
@@ -225,7 +264,10 @@ for assets literally named `Optimizer.exe` and `Optimizer.exe.sha256`. Set the e
 - **Always runs as administrator** — `Optimizer.exe` requests admin rights (`requireAdministrator` in
   `app.manifest`), so Windows shows a UAC prompt every time you launch it (your account needs to be an
   administrator). Running elevated is what gives Optimizer the real CPU temperature sensor, the
-  Ultimate Performance power plan and the ability to boost elevated apps too.
+  Ultimate Performance power plan and the ability to boost elevated apps too. If the exe is ever
+  started without elevation (for example a build with a relaxed manifest), a banner under the page
+  title says what is limited and offers **Restart as administrator**; that banner is the only place
+  the warning appears.
 - **Starts with Windows** — toggle in **Settings**. Autostart is a Task Scheduler logon task named
   `Optimizer` with the highest run level (`Optimizer.exe --autostart`), so it starts elevated and
   minimised to the tray **without** a UAC prompt at logon; a Run-key entry cannot do that for an admin
@@ -248,14 +290,14 @@ for assets literally named `Optimizer.exe` and `Optimizer.exe.sha256`. Set the e
 ## Using it
 
 1. Double-click `Optimizer.exe` and accept the UAC prompt (it always runs as administrator).
-2. Flip the big **Safe / Turbo** switch.
+2. Pick **Safe** or **Turbo** on the Dashboard (the switch on the right turns boosting on or off).
 3. Leave it running — it sits in the tray and starts with Windows.
 
 To exit completely: **right-click** the **✕** in the window's title bar → **Exit Optimizer**, or
 right-click the tray icon → **Exit Optimizer**. A normal left click on **✕** only hides the
-window to the tray (a hint at the bottom right of the footer reminds you: `right-click ✕ to exit`).
+window to the tray (a hint at the bottom of the sidebar reminds you: `Right-click ✕ to exit`).
 
-To tune it: click **Settings** in the footer for Start with Windows, Auto-update, Crash guard, auto
+To tune it: click **Settings** in the sidebar for Start with Windows, Auto-update, Crash guard, auto
 rules and the hotkey.
 
 ## Building from source
@@ -313,6 +355,9 @@ and any power scheme copy it created.
 Section 14 covers 1.5.0: reading the release notes and release page URL from the GitHub feed, JSON string-escape decoding, the plain-text notes clean-up (headings, bullets, bold, links, code fences, horizontal rules), skip this version (automatic check stays quiet and downloads nothing, manual check clears the skip and offers the release again), remind me later (a ready update is hidden and is not installed on exit, snooze expiry brings it back, manual check ends it early), the `pending.ini` round-trip (version, replaced version, one-line notes, release URL), and update history (newest first, capped at 20, junk rejected, clear, and the `--apply-update` helper recording the installed version).
 
 Section 15 covers 1.6.0: auto-rule time parsing (`H:mm` / `HH:mm` / `HHmm`, junk rejected), schedule parsing (good windows kept, junk skipped, escaping of `\` `;` `|`, round-trip, cap at 10 windows), window boundaries (start minute in, end minute out, overnight wrap), power-source vs time- window priority (window wins), **No change** meaning no action, the human summary, rules doing nothing while switched off, hotkey key names, which keys are safe and why typing / lock / modifier keys are refused, action labels and summary, the repeat guard, a real `RegisterHotKey` on F24 including duplicate rejection, auto-pick choosing a free safe key, and the new settings round-trip with junk values sanitised on load.
+
+Section 16 covers 1.7.0: the 60-second telemetry history (oldest-first samples, gaps where the sensor is missing, only the newest 60 kept, out-of-range samples clamped), the throttle log (isolated data path, newest-first events with time and temperature, the `Thermal guard engaged · 21:14 · 91 °C` format, older events showing their date, load-guard events without a reading, survival across a reload, cap at 20 events, clearing keeps today's peak), peak temperature today (tracks the highest reading, starts fresh on a new day), and the RAM saver (threshold clamped to 60–90, protected system processes never trimmed, candidate filtering for self / foreground / tiny / protected processes, auto-free only at the threshold and respecting the 60 s cooldown, byte formatting, settings round-trip and junk sanitising).
+
 ### Debug tracing
 
 Set the environment variable `OPTIMIZER_DEBUG=1` before launching to append a trace to
@@ -323,33 +368,38 @@ Set the environment variable `OPTIMIZER_DEBUG=1` before launching to append a tr
 ```
 Optimizer\
   Optimizer.exe         compiled app
-  ROADMAP.md            planned releases (1.4.0, 1.4.1, 1.5.0 and 1.6.0 shipped, next: 1.7.0)
+  ROADMAP.md            planned releases (1.4.0–1.7.0 shipped, next: 1.8.0)
   build.ps1             one-command build
   app.manifest          PerMonitorV2 DPI aware, requireAdministrator
   assets\icon.ico       app + tray icon (generated)
-  docs\screenshot-safe.png         main window with the preset bar
-  docs\screenshot-new-preset.png   "New preset" dialog
-  docs\screenshot-profiles.png     "App profiles" dialog
-  docs\screenshot-update-panel.png  "What's new" panel under the update pill
+  docs\screenshot-safe.png            Dashboard (boost control, telemetry, RAM saver, thermal guard)
+  docs\screenshot-presets.png         Presets page
+  docs\screenshot-logs.png            Logs page (peak temperature + thermal guard history)
+  docs\screenshot-new-preset.png      "New preset" dialog
+  docs\screenshot-profiles.png        "App profiles" dialog
+  docs\screenshot-update-panel.png    "What's new" panel under the update pill
   docs\screenshot-update-history.png  "Update history" dialog
-  docs\screenshot-settings.png     "Settings" dialog (general + auto rules)
-  docs\screenshot-hotkey.png       "Settings" dialog (auto rules + hotkey)
-  docs\screenshot-close-menu.png   right-click menu on the title-bar ✕
-  docs\screenshot-auto-rules.png   main window with an auto-rule notice
+  docs\screenshot-settings.png        "Settings" dialog (general + auto rules)
+  docs\screenshot-hotkey.png          "Settings" dialog (auto rules + hotkey)
+  docs\screenshot-close-menu.png      right-click menu on the title-bar ✕
+  docs\screenshot-auto-rules.png      Dashboard with a notice line (auto rule / RAM saver)
   tools\make-icon.ps1   icon generator (System.Drawing)
   tools\release.ps1     one-command release: bump version, build, checksum, tag, push, gh release
   src\
-    AssemblyInfo.cs     product name + version (1.6.0) used by the updater
+    AssemblyInfo.cs     product name + version (1.7.0) used by the updater
     Native.cs           P/Invoke (process priority, timer, CPU/memory sampling)
-    Settings.cs         settings.ini + snapshot of original system values
+    Settings.cs         settings.ini (incl. RAM saver keys) + snapshot of original system values
     Presets.cs          Preset model, built-in presets, custom preset store (presets.ini)
     Profiles.cs         App profile model + profiles.ini store
     Telemetry.cs        CPU load, RAM, commit charge, foreground app, CPU temperature reader
     BoostEngine.cs      all tweaks: power plans, priority, Game Mode/DVR, timer, thermal guard, app profiles, crash guard, restore, ApplyPreset
     CrashGuard.cs       risk detector, system sampler, process snapshots, CPU cap, CrashLog
     CrashReport.cs      incident model, crashguard\incident-* store, hand-written PDF report builder
+    TelemetryHistory.cs 60-second telemetry history, throttle-event log, peak temperature today (telemetry.ini)
+    Sparkline.cs        lightweight line chart control used by the telemetry card
+    RamSaver.cs         RAM saver: background working-set trim, standby purge, auto-free threshold rules
     UpdateService.cs    GitHub Releases check (notes from the feed), verified download, staged update, skip/snooze, apply helper launch
-    Ui.cs               palette, glass card, toggle switch, mode segment, preset chip, buttons
+    Ui.cs               flat palette, card, toggle switch, mode segment, preset chip (app profiles dialog), buttons
     PresetDialog.cs     create / edit preset dialog
     ProfilesDialog.cs   app profiles manager dialog
     ReportsDialog.cs    crash reports list dialog
@@ -358,7 +408,7 @@ Optimizer\
     AutoRules.cs        auto-rule model: power source + daily time windows, schedule parsing/formatting, pure rule evaluation
     Hotkeys.cs          global hotkey helpers: key safety/naming, auto-pick, RegisterHotKey wrappers, repeat guard, foreground check
     SettingsDialog.cs   "Settings" dialog: general toggles, auto rules editor, one-key hotkey capture (built in code)
-    MainWindow.cs       liquid-glass window with preset bar, update pill + What's new panel, crash guard card, Settings button, ✕ hide/right-click menu, auto-rule and hotkey handling (built in code)
+    MainWindow.cs       flat sidebar window: Dashboard (boost, telemetry, RAM saver, system tweaks, thermal guard, active app), Presets page, Logs page, update pill + What's new panel, admin banner, ✕ hide/right-click menu, auto-rule and hotkey handling (built in code)
     Program.cs          single instance, tray icon, autostart, --apply-update helper, global exception logging, shutdown restore
     SelfTest.cs         headless engine + updater + crash guard verification (--selftest <log>)
     Diag.cs             opt-in trace log

@@ -46,7 +46,7 @@ namespace Optimizer
             Content = outer;
 
             Border shell = new Border();
-            shell.CornerRadius = new CornerRadius(22);
+            shell.CornerRadius = new CornerRadius(8);
             LinearGradientBrush bg = new LinearGradientBrush();
             bg.StartPoint = new Point(0, 0);
             bg.EndPoint = new Point(1, 1);
@@ -81,7 +81,7 @@ namespace Optimizer
 
             Border close = new Border();
             close.Width = 30; close.Height = 30;
-            close.CornerRadius = new CornerRadius(15);
+            close.CornerRadius = new CornerRadius(8);
             close.Background = Palette.A(Colors.White, 0.05);
             close.Cursor = Cursors.Hand;
             close.VerticalAlignment = VerticalAlignment.Top;
@@ -98,7 +98,7 @@ namespace Optimizer
 
             // ---- what the guard does
             Border note = new Border();
-            note.CornerRadius = new CornerRadius(14);
+            note.CornerRadius = new CornerRadius(8);
             note.Background = Palette.A(Palette.Amber, 0.08);
             note.BorderThickness = new Thickness(1);
             note.BorderBrush = Palette.A(Palette.Amber, 0.26);
@@ -109,7 +109,7 @@ namespace Optimizer
             note.Child = noteText;
 
             // ---- list
-            TextBlock eyebrow = Ui.Mono(items.Count == 0 ? "NO REPORTS YET" : items.Count + (items.Count == 1 ? " REPORT" : " REPORTS"), 10, Palette.Dim, FontWeights.Bold);
+            TextBlock eyebrow = Ui.Txt(items.Count == 0 ? "No reports yet" : items.Count + (items.Count == 1 ? " report" : " reports"), 12.5, Palette.Muted, FontWeights.SemiBold, Palette.Sans);
             eyebrow.Margin = new Thickness(0, 18, 0, 8);
             sp.Children.Add(eyebrow);
 
@@ -152,7 +152,7 @@ namespace Optimizer
 
             GlassButton done = new GlassButton("Close", false, Palette.Mint, 38);
             done.Width = 100;
-            done.CornerRadius = new CornerRadius(12);
+            done.CornerRadius = new CornerRadius(6);
             done.Clicked += delegate { Close(); };
             footer.Children.Add(done);
             Grid.SetColumn(done, 1);
@@ -192,14 +192,14 @@ namespace Optimizer
             string pdf = info.PdfPath;
             string dir = info.Dir;
             GlassButton open = new GlassButton("Open PDF", true, Palette.Mint, 32);
-            open.CornerRadius = new CornerRadius(10);
+            open.CornerRadius = new CornerRadius(6);
             open.Padding = new Thickness(14, 0, 14, 0);
             ToolTipService.SetToolTip(open, "Open the report in your PDF viewer");
             open.Clicked += delegate { OpenPath(pdf); };
             buttons.Children.Add(open);
 
             GlassButton folder = new GlassButton("Folder", false, Palette.Mint, 32);
-            folder.CornerRadius = new CornerRadius(10);
+            folder.CornerRadius = new CornerRadius(6);
             folder.Padding = new Thickness(12, 0, 12, 0);
             folder.Margin = new Thickness(8, 0, 0, 0);
             ToolTipService.SetToolTip(folder, "Open the folder with the PDF and the full log");

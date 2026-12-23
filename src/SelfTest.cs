@@ -806,6 +806,96 @@ namespace Optimizer
                     hs3.HotkeyAction + " / " + hs3.HotkeyKey);
                 hs3.Save();
 
+                // ---- 16. 60-second history, throttle log, peak temperature and RAM saver (1.7.0)
+                TelemetryHistory telHist = new TelemetryHistory();
+                Check("history starts empty", telHist.Count == 0 && !telHist.HasAnyTemp(), "count=" + telHist.Count);
+                for (int i = 1; i <= 5; i++) telHist.Push(i * 10, i % 2 == 0 ? 50 + i : double.NaN, i % 2 == 0);
+                double[] hc = new double[TelemetryHistory.WindowSeconds];
+                double[] ht = new double[TelemetryHistory.WindowSeconds];
+                int telN = telHist.Snapshot(hc, ht);
+                Check("history keeps samples oldest first and leaves gaps where the sensor was missing",
+                    telN == 5 && hc[0] == 10 && hc[4] == 50 && double.IsNaN(ht[0]) && ht[1] == 52 && double.IsNaN(ht[2]) && ht[3] == 54 && telHist.HasAnyTemp(),
+                    "n=" + telN + " cpu0=" + hc[0] + " t1=" + ht[1]);
+                for (int i = 6; i <= 75; i++) telHist.Push(i, 60, true);
+                telN = telHist.Snapshot(hc, ht);
+                Check("history keeps only the newest 60 seconds",
+                    telN == TelemetryHistory.WindowSeconds && telHist.Count == 60 && hc[0] == 16 && hc[59] == 75 && ht[59] == 60,
+                    "first=" + hc[0] + " last=" + hc[59]);
+                TelemetryHistory telHist2 = new TelemetryHistory();
+                telHist2.Push(250, 500, true);
+                telHist2.Snapshot(hc, ht);
+                Check("history clamps out-of-range samples", hc[0] == 100 && double.IsNaN(ht[0]), "cpu=" + hc[0] + " temp=" + ht[0]);
+
+                TelemetryLog.Reset();
+                TelemetryLog.ClearEvents();
+                Check("thermal log lives in the isolated data folder", TelemetryLog.FilePath.StartsWith(tmpDir, StringComparison.OrdinalIgnoreCase), TelemetryLog.FilePath);
+                DateTime day1 = new DateTime(2026, 5, 4, 21, 14, 0);
+                Check("peak temperature today starts empty", double.IsNaN(TelemetryLog.PeakToday(day1)), "");
+                Check("peak temperature today tracks the highest reading",
+                    TelemetryLog.NoteTemp(71.2, day1) && !TelemetryLog.NoteTemp(68.0, day1) && Math.Abs(TelemetryLog.PeakToday(day1) - 71.2) < 0.01,
+                    "peak=" + TelemetryLog.PeakToday(day1));
+                Check("a new day starts a fresh peak",
+                    double.IsNaN(TelemetryLog.PeakToday(day1.AddDays(1))) && TelemetryLog.NoteTemp(64.5, day1.AddDays(1))
+                    && Math.Abs(TelemetryLog.PeakToday(day1.AddDays(1)) - 64.5) < 0.01, "");
+                TelemetryLog.Record("engaged", 91.4, day1);
+                TelemetryLog.Record("released", 82.0, day1.AddMinutes(3));
+                List<ThrottleEvent> logEvs = TelemetryLog.Events();
+                Check("throttle events are stored newest first with time and temperature",
+                    logEvs.Count == 2 && logEvs[0].Kind == "released" && logEvs[0].At == day1.AddMinutes(3) && logEvs[1].Kind == "engaged" && Math.Abs(logEvs[1].TempC - 91.4) < 0.01,
+                    logEvs.Count + " events");
+                string evText = logEvs.Count > 1 ? TelemetryLog.FormatEvent(logEvs[1], day1) : "";
+                Check("a throttle event reads like 'Thermal guard engaged - 21:14 - 91 C'",
+                    evText.StartsWith("Thermal guard engaged") && evText.Contains("21:14") && evText.EndsWith("91 \u00B0C") && evText.Contains(" \u00B7 "),
+                    evText);
+                string evOld = logEvs.Count > 0 ? TelemetryLog.FormatEvent(logEvs[0], day1.AddDays(2)) : "";
+                Check("an older throttle event shows its date instead of a bare time", evOld.Contains("5 May") || evOld.Contains("May") || evOld.Contains("21:17"), evOld);
+                TelemetryLog.Reset();
+                List<ThrottleEvent> logEvs2 = TelemetryLog.Events();
+                Check("throttle log and peak temperature survive a reload",
+                    logEvs2.Count == 2 && logEvs2[1].Kind == "engaged" && Math.Abs(logEvs2[1].TempC - 91.4) < 0.01 && Math.Abs(TelemetryLog.PeakToday(day1.AddDays(1)) - 64.5) < 0.01,
+                    logEvs2.Count + " events, peak=" + TelemetryLog.PeakToday(day1.AddDays(1)));
+                for (int i = 0; i < TelemetryLog.MaxEvents + 5; i++) TelemetryLog.Record("engaged", 90.0, day1.AddMinutes(10 + i));
+                Check("throttle log keeps only the newest entries", TelemetryLog.Events().Count == TelemetryLog.MaxEvents, TelemetryLog.Events().Count.ToString());
+                TelemetryLog.Record("engaged", double.NaN, day1.AddHours(2));
+                string loadText = TelemetryLog.FormatEvent(TelemetryLog.Events()[0], day1.AddHours(2));
+                Check("a load-guard event without a reading explains itself", loadText.EndsWith("high CPU load") && loadText.Contains("23:14"), loadText);
+                TelemetryLog.ClearEvents();
+                Check("clearing the throttle log empties it but keeps today's peak",
+                    TelemetryLog.Events().Count == 0 && Math.Abs(TelemetryLog.PeakToday(day1.AddDays(1)) - 64.5) < 0.01, "");
+
+                Check("ram saver threshold is clamped to 60-90",
+                    RamSaver.ClampThreshold(10) == RamSaver.MinThreshold && RamSaver.ClampThreshold(75) == 75 && RamSaver.ClampThreshold(200) == RamSaver.MaxThreshold,
+                    RamSaver.ClampThreshold(200).ToString());
+                Check("protected system processes are never trimmed",
+                    RamSaver.IsProtectedName("lsass") && RamSaver.IsProtectedName("System") && RamSaver.IsProtectedName("MemCompression")
+                    && RamSaver.IsProtectedName("DWM") && RamSaver.IsProtectedName("audiodg") && !RamSaver.IsProtectedName("chrome") && !RamSaver.IsProtectedName(""), "");
+                Check("ram saver skips itself, the foreground app, tiny and protected processes",
+                    !RamSaver.IsCandidate(100, "chrome", 500L * 1024 * 1024, 100, 0)
+                    && !RamSaver.IsCandidate(101, "chrome", 500L * 1024 * 1024, 100, 101)
+                    && !RamSaver.IsCandidate(102, "lsass", 500L * 1024 * 1024, 100, 101)
+                    && !RamSaver.IsCandidate(103, "notepad", 5L * 1024 * 1024, 100, 101)
+                    && RamSaver.IsCandidate(104, "chrome", 200L * 1024 * 1024, 100, 101), "");
+                Check("auto free only triggers at the threshold and respects the cooldown",
+                    !RamSaver.ShouldAutoFree(80, false, 75, 999) && !RamSaver.ShouldAutoFree(74.9, true, 75, 999)
+                    && RamSaver.ShouldAutoFree(75, true, 75, RamSaver.AutoCooldownSeconds)
+                    && RamSaver.ShouldAutoFree(82.3, true, 75, 999) && !RamSaver.ShouldAutoFree(90, true, 75, 10),
+                    "");
+                Check("freed memory is formatted for people",
+                    RamSaver.FormatBytes(0) == "0 MB" && RamSaver.FormatBytes(512L * 1024 * 1024) == "512 MB" && RamSaver.FormatBytes(1610612736L) == "1.5 GB",
+                    RamSaver.FormatBytes(1610612736L));
+
+                Settings ramSet = new Settings();
+                ramSet.RamSaverAuto = true; ramSet.RamSaverThreshold = 80;
+                ramSet.Save();
+                Settings ramBack = Settings.Load();
+                Check("ram saver settings survive a save and load round trip",
+                    ramBack.RamSaverAuto && ramBack.RamSaverThreshold == 80, ramBack.RamSaverThreshold.ToString());
+                File.WriteAllText(Settings.FilePath, "RamSaverThreshold=5\nRamSaverAuto=maybe\n");
+                Settings ramJunk = Settings.Load();
+                Check("ram saver settings are sanitised on load",
+                    !ramJunk.RamSaverAuto && ramJunk.RamSaverThreshold == RamSaver.MinThreshold, ramJunk.RamSaverThreshold.ToString());
+                ramJunk.Save();
+
                 // leave nothing behind
                 eng.SetCrashGuard(true);
                 eng.SetProfiles(new List<AppProfile>());

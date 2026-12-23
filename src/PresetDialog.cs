@@ -85,7 +85,7 @@ namespace Optimizer
             Content = outer;
 
             Border shell = new Border();
-            shell.CornerRadius = new CornerRadius(22);
+            shell.CornerRadius = new CornerRadius(8);
             LinearGradientBrush bg = new LinearGradientBrush();
             bg.StartPoint = new Point(0, 0);
             bg.EndPoint = new Point(1, 1);
@@ -114,13 +114,13 @@ namespace Optimizer
             StackPanel titles = new StackPanel();
             header.Children.Add(titles);
             titles.Children.Add(Ui.Txt(original == null ? "New preset" : "Edit preset", 21, Palette.Ink, FontWeights.SemiBold, Palette.Sans));
-            TextBlock sub = Ui.Wrap(Ui.Txt("Name it, pick what Optimizer should do, save. It appears in your preset bar.", 11.5, Palette.Muted, FontWeights.Normal, Palette.Sans));
+            TextBlock sub = Ui.Wrap(Ui.Txt("Name it, pick what Optimizer should do, save. It then appears on the Presets page and in the app profile picker.", 11.5, Palette.Muted, FontWeights.Normal, Palette.Sans));
             sub.Margin = new Thickness(0, 4, 12, 0);
             titles.Children.Add(sub);
 
             Border close = new Border();
             close.Width = 30; close.Height = 30;
-            close.CornerRadius = new CornerRadius(15);
+            close.CornerRadius = new CornerRadius(8);
             close.Background = Palette.A(Colors.White, 0.05);
             close.Cursor = Cursors.Hand;
             close.VerticalAlignment = VerticalAlignment.Top;
@@ -136,11 +136,11 @@ namespace Optimizer
             Grid.SetColumn(close, 1);
 
             // ---- name
-            sp.Children.Add(Eyebrow("NAME", 18, 7));
+            sp.Children.Add(Eyebrow("Name", 18, 7));
 
             nameWrap = new Border();
             nameWrap.Height = 44;
-            nameWrap.CornerRadius = new CornerRadius(12);
+            nameWrap.CornerRadius = new CornerRadius(6);
             nameWrap.Background = Palette.A(Color.FromRgb(0, 0, 0), 0.28);
             nameWrap.BorderThickness = new Thickness(1);
             nameWrap.BorderBrush = Palette.A(Colors.White, 0.18);
@@ -172,7 +172,7 @@ namespace Optimizer
             sp.Children.Add(errorText);
 
             // ---- mode
-            sp.Children.Add(Eyebrow("MODE", 10, 7));
+            sp.Children.Add(Eyebrow("Mode", 12, 7));
             modeSeg = new ModeSegment(210, 40);
             modeSeg.HorizontalAlignment = HorizontalAlignment.Left;
             modeSeg.SetTurbo(modeSegTurbo, false);
@@ -186,7 +186,7 @@ namespace Optimizer
             sp.Children.Add(modeSeg);
 
             // ---- options
-            sp.Children.Add(Eyebrow("OPTIONS", 16, 4));
+            sp.Children.Add(Eyebrow("Options", 14, 4));
 
             guardSwitch = AddToggleRow(sp, "Thermal guard", "Throttle the CPU when it gets too hot");
             guardSwitch.SetOn(original == null || original.ThermalGuard, false);
@@ -210,7 +210,7 @@ namespace Optimizer
             Grid.SetColumn(stepper, 1);
 
             GlassButton minus = new GlassButton("\u2212", false, accent, 28);
-            minus.Width = 28; minus.Padding = new Thickness(0); minus.CornerRadius = new CornerRadius(14);
+            minus.Width = 28; minus.Padding = new Thickness(0); minus.CornerRadius = new CornerRadius(8);
             ToolTipService.SetToolTip(minus, "Lower the throttle temperature by 1 \u00B0C");
             minus.Clicked += delegate { SetLimit(limit - 1); };
             stepper.Children.Add(minus);
@@ -222,7 +222,7 @@ namespace Optimizer
             stepper.Children.Add(limitValue);
 
             GlassButton plus = new GlassButton("+", false, accent, 28);
-            plus.Width = 28; plus.Padding = new Thickness(0); plus.CornerRadius = new CornerRadius(14);
+            plus.Width = 28; plus.Padding = new Thickness(0); plus.CornerRadius = new CornerRadius(8);
             ToolTipService.SetToolTip(plus, "Raise the throttle temperature by 1 \u00B0C");
             plus.Clicked += delegate { SetLimit(limit + 1); };
             stepper.Children.Add(plus);
@@ -248,13 +248,13 @@ namespace Optimizer
             footer.Children.Add(hint);
 
             GlassButton cancel = new GlassButton("Cancel", false, Palette.Mint, 38);
-            cancel.Width = 96; cancel.CornerRadius = new CornerRadius(12);
+            cancel.Width = 96; cancel.CornerRadius = new CornerRadius(6);
             cancel.Clicked += delegate { Close(); };
             footer.Children.Add(cancel);
             Grid.SetColumn(cancel, 1);
 
             saveBtn = new GlassButton(original == null ? "Save preset" : "Update preset", true, accent, 38);
-            saveBtn.Width = 136; saveBtn.CornerRadius = new CornerRadius(12);
+            saveBtn.Width = 136; saveBtn.CornerRadius = new CornerRadius(6);
             saveBtn.Margin = new Thickness(10, 0, 0, 0);
             saveBtn.Clicked += delegate { Save(); };
             footer.Children.Add(saveBtn);
@@ -265,7 +265,7 @@ namespace Optimizer
 
         static TextBlock Eyebrow(string text, double top, double bottom)
         {
-            TextBlock t = Ui.Mono(text, 10, Palette.Dim, FontWeights.Bold);
+            TextBlock t = Ui.Txt(text, 12.5, Palette.Muted, FontWeights.SemiBold, Palette.Sans);
             t.Margin = new Thickness(0, top, 0, bottom);
             return t;
         }
